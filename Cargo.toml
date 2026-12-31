@@ -1,0 +1,6 @@
+[workspace]
+members = ["src/aegis-core"]
+resolver = "2"
+
+[profile.dev]
+incremental = false

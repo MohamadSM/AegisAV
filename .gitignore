@@ -1,0 +1,34 @@
+# .NET build output
+bin/
+obj/
+*.user
+*.suo
+
+# Rust build output
+target/
+
+# IDE
+.vs/
+.idea/
+
+# Local data and logs
+*.db
+*.db-wal
+*.db-shm
+*.log
+
+# OS
+Thumbs.db
+.DS_Store
+
+# Release / internal artifacts
+artifacts/
+*.zip
+*.nupkg
+*.msix
+*.appx
+
+# Local environment
+.env
+.env.*
+.claude/

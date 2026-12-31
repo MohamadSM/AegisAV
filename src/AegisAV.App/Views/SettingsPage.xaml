@@ -1,0 +1,49 @@
+<Page
+    x:Class="AegisAV.App.Views.SettingsPage"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    Background="Transparent">
+
+    <ScrollViewer>
+        <StackPanel
+            Margin="28,24,28,32"
+            MaxWidth="1040"
+            HorizontalAlignment="Stretch"
+            Spacing="16">
+
+            <TextBlock Style="{StaticResource TitleTextBlockStyle}" Text="Settings" />
+
+            <InfoBar
+                IsClosable="False"
+                IsOpen="{x:Bind ViewModel.HasError, Mode=OneWay}"
+                Message="{x:Bind ViewModel.ErrorMessage, Mode=OneWay}"
+                Severity="Warning"
+                Title="Settings notice" />
+
+            <Border Style="{StaticResource CardStyle}">
+                <StackPanel Spacing="12">
+                    <TextBlock Style="{StaticResource BodyStrongTextBlockStyle}" Text="Appearance" />
+                    <TextBlock
+                        Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                        Style="{StaticResource BodyTextBlockStyle}"
+                        Text="Theme changes apply only to AegisAV. Windows personalization settings are never modified."
+                        TextWrapping="Wrap" />
+                    <RadioButtons
+                        x:Name="ThemeSelector"
+                        Header="App theme"
+                        MaxColumns="3"
+                        SelectionChanged="ThemeSelector_SelectionChanged">
+                        <RadioButton Content="Use system setting" />
+                        <RadioButton Content="Light" />
+                        <RadioButton Content="Dark" />
+                    </RadioButtons>
+                    <TextBlock
+                        Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                        Style="{StaticResource CaptionTextBlockStyle}"
+                        Text="Preferences for updates, scans, and recovery will appear here with their features in later phases."
+                        TextWrapping="Wrap" />
+                </StackPanel>
+            </Border>
+        </StackPanel>
+    </ScrollViewer>
+</Page>
