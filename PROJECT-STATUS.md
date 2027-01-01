@@ -9,7 +9,7 @@
 - Stack: WinUI 3 (C#/.NET 10, Windows App SDK 1.7) + Rust Core (`aegis-core`, GNU toolchain 1.99.1 + rust-lld locally; MSVC on CI) + NDJSON IPC (**protocol v7**, 25 allowlisted methods) + SQLite (`rusqlite` bundled, WAL, **schema v4**: `scan_runs`, `threat_snapshot_meta`, `threats`, `threat_detections`, `actions`, `startup_isolations`).
 - Version: **1.0.0-rc.1** (`src/aegis-core/Cargo.toml`, `src/AegisAV.App/AegisAV.App.csproj`; `scripts/build-release.ps1` enforces they match).
 - Build: `powershell -NoProfile -ExecutionPolicy Bypass -File scripts\build.ps1` → **0 warnings / 0 errors** (Debug and Release).
-- Package: `scripts\build-release.ps1` → `artifacts\AegisAV-1.0.0-rc.1-win-x64.zip` + `.sha256` (11.9 MB, 59 files; extracted and smoke-tested — app launches, Core connects, Settings/Reports show 1.0.0-rc.1 / protocol 7). Rebuild the package after any further code/doc change; hash changes per build.
+- Package: `scripts\build-release.ps1` → `artifacts\AegisAV-1.0.0-rc.1-win-x64.zip` + `.sha256` (12.0 MB, 60 files; latest hash `752fa760c02487337cb8f658ff09cd45ff0f265eb1f343859067805eff08eef8`; extracted and smoke-tested — app launches, Core connects, Settings shows App/Core 1.0.0-rc.1 and protocol 7, clean close). The GitHub Release workflow rebuilds the artifact on tag push, so the CI-built hash may differ (timestamps); the attached `.sha256` always matches its zip. Local path: `G:\PYTHON\PYTHON\AegisAV\artifacts\` (gitignored).
 - Rust checks: `cargo fmt --all -- --check` clean; `cargo clippy --manifest-path src/aegis-core/Cargo.toml --all-targets -- -D warnings` clean; **175 tests passing** (151 unit + 24 integration), zero warnings.
 - Git: local repo on `main`; commits `e5779d5` (Phase 5 baseline), `5ad083c` (Phases 6/7/13-base), plus the Phase 8–14 RC commit. Repo-local identity `MohamadSM <242466135+MohamadSM@users.noreply.github.com>`.
 - GitHub: repository `MohamadSM/AegisAV` created **private** and pushed; CI workflow status tracked in the GitHub section below. Public visibility requires owner approval.
@@ -80,10 +80,13 @@
 
 ## GitHub status
 
-- Repo: `MohamadSM/AegisAV` — created private via `gh` on 2027-01-01; description/topics set; `main` pushed.
-- Workflows: `.github/workflows/ci.yml` (windows-latest: cargo fmt/clippy/test/audit, NuGet vulnerability check, Release dotnet build), `.github/workflows/release.yml` (tags `v*` or manual: verify tag/version, tests, build-release.ps1, checksum verify, GitHub Release with zip + sha256 + CHANGELOG notes, `--prerelease` for hyphenated versions).
-- Templates: bug report, feature request (non-blank issues, private vuln report link), PR template, dependabot (cargo, nuget, actions).
-- CI run results: see "Next steps" — to be filled in after first push run.
+- Repo: `MohamadSM/AegisAV` — created **private** via `gh` on 2027-01-01; description and topics (`winui3`, `windows-defender`, `rust`, `dotnet`, `security`, `antivirus`, `privacy`, `desktop-app`, `windows-11`) set; `main` pushed with full history (`e5779d5`, `5ad083c`, `4d11614` + dependabot merges).
+- Workflows: `.github/workflows/ci.yml` (windows-latest: cargo fmt/clippy/test/audit, NuGet vulnerability check, Release dotnet build), `.github/workflows/release.yml` (tags `v*` or manual: verify tag/version, tests, build-release.ps1, checksum verify, GitHub Release with zip + sha256 + CHANGELOG notes, `--prerelease` for hyphenated versions). **Release workflow not yet exercised** (tag `v1.0.0-rc.1` creation awaits owner approval).
+- Templates/labels: bug report, feature request (non-blank issues, private vuln report link), PR template, dependabot (cargo, nuget, actions).
+- CI results: run `53076657176` on `main` **success** — Rust job: fmt, clippy `-D warnings`, 151 unit + 24 integration tests passed on the runner, `cargo audit` clean; App job: .NET 10 restore, "no vulnerable packages", Release build success. Run `53077745428` after the dependabot merges also **success** (validates checkout@v7 / setup-dotnet@v6 / cache@v6 and CommunityToolkit.Mvvm 8.4.2).
+- Dependabot: PRs #1–#4 merged (actions/setup-dotnet 6, actions/checkout 7, actions/cache 6, CommunityToolkit.Mvvm 8.4.2 — local Debug build re-verified 0 warnings/0 errors). PRs #5 (Windows.SDK.BuildTools 10.0.28000.3231) and #6 (WindowsAppSDK 1.7.260224002) left open with a comment: deferred until after RC until XAML/runtime verification.
+- Private vulnerability reporting API (`PUT .../private-vulnerability-reporting`) returned 404 while the repo is private; enable it when the repo becomes public (with owner approval).
+- Owner identity via API is `MohamadSM`; `gh` keyring handle label is `mohamadsm313m-prog` (token scopes: gist, read:org, repo, workflow).
 
 ## Security gates (require explicit owner approval)
 
@@ -94,8 +97,7 @@
 
 ## Next steps
 
-1. Fill in GitHub CI run result after first push; fix any CI failures and push again.
-2. Create milestones (1.0.0 Stable, Post-1.0) and issues for deferred items (live verification checklist, Offline Scan, custom-path scans, pause/resume, machine-scope startup isolation, automatic app repair with verified sources, desktop notifications, MSIX packaging, C# tests).
-3. Rebuild release package after final doc edits so packaged README/CHANGELOG are current; record final SHA-256.
-4. Await owner approval for: (a) live UAC/scan/cancel/signature-update + startup isolate/restore tests, (b) making repo public + first release, (c) publishing profile.
-5. After approvals and live verification: tag `v1.0.0` (release workflow produces Stable release), publish profile, final report.
+1. Create milestones (1.0.0 Stable, Post-1.0) and issues for deferred items (live verification checklist, Offline Scan, custom-path scans, pause/resume, machine-scope startup isolation, automatic app repair with verified sources, desktop notifications, MSIX packaging, C# tests).
+2. Rebuild release package after final doc edits so packaged README/CHANGELOG are current; record final SHA-256.
+3. Await owner approval for: (a) live UAC/scan/cancel/signature-update + startup isolate/restore tests, (b) making repo public + first release, (c) publishing profile.
+4. After approvals and live verification: tag `v1.0.0` (release workflow produces Stable release), publish profile, final report.

@@ -39,7 +39,7 @@ AegisAV is licensed under the [MIT License](LICENSE). It depends on the followin
 |---|---|---|
 | Microsoft.WindowsAppSDK (WinUI 3 / Windows App SDK) | 1.7.250606001 | Microsoft Software License Terms for the Windows App SDK (bundled with the package as `license.txt`); redistribution of the runtime files is permitted under those terms |
 | Microsoft.Windows.SDK.BuildTools | 10.0.26100.4948 | Microsoft Windows SDK license terms (`https://aka.ms/WinSDKLicenseURL`); build-time tooling, not redistributed in the app package |
-| CommunityToolkit.Mvvm | 8.4.0 | MIT |
+| CommunityToolkit.Mvvm | 8.4.2 | MIT |
 
 ## Platform components
 

@@ -43,6 +43,7 @@ Release Candidate consolidating Phases 8–14 on top of 0.7.0. Protocol version 
 - Navigation: Application Recovery, Startup Isolation, History & Alerts, Reports enabled; all planned placeholder items removed.
 - Stale "later phase" copy removed from Action Center, Updates and Settings pages.
 - `MonitorLine::Event` now boxes the scan event (clippy `large_enum_variant`); `ScanStatus` derives `Default`; clippy clean at `-D warnings`.
+- Dependency updates: CommunityToolkit.Mvvm 8.4.0 → 8.4.2; GitHub Actions checkout v7, setup-dotnet v6, cache v6. Windows App SDK and SDK BuildTools patch bumps (dependabot #5/#6) are intentionally deferred until after the RC.
 
 ### Fixed
 - `ReportsPage` XAML: `TextBox` scrollbar attributes now use the attached-property form (`ScrollViewer.VerticalScrollBarVisibility` / `HorizontalScrollBarVisibility`); the direct-property form caused a silent Windows App SDK XAML compiler crash.
