@@ -30,6 +30,7 @@ public sealed class ScanViewModel : INotifyPropertyChanged
     private readonly ICoreClient _client;
     private readonly DispatcherQueue _dispatcher;
     private readonly DispatcherQueueTimer _elapsedTimer;
+    private readonly DispatcherQueueTimer _statusRefreshTimer;
 
     private bool _isBusyAction;
     private bool _isRefreshingHistory;
@@ -76,6 +77,12 @@ public sealed class ScanViewModel : INotifyPropertyChanged
         _elapsedTimer.Interval = TimeSpan.FromSeconds(1);
         _elapsedTimer.IsRepeating = true;
         _elapsedTimer.Tick += (_, _) => UpdateElapsed();
+
+        // Keeps the read-only event-log monitor alive while the Scan page stays open.
+        _statusRefreshTimer = _dispatcher.CreateTimer();
+        _statusRefreshTimer.Interval = TimeSpan.FromSeconds(30);
+        _statusRefreshTimer.IsRepeating = true;
+        _statusRefreshTimer.Tick += (_, _) => _ = RefreshStatusSilentlyAsync();
 
         _store.Changed += OnStoreChanged;
         RefreshDerived();
@@ -155,9 +162,21 @@ public sealed class ScanViewModel : INotifyPropertyChanged
 
     public async Task OnPageLoadedAsync()
     {
+        if (!_statusRefreshTimer.IsRunning) _statusRefreshTimer.Start();
         if (_store.ConnectionState != CoreConnectionState.Connected) return;
         await _store.RefreshStatusAsync();
         await LoadHistoryAsync(reset: true);
+    }
+
+    public void OnPageUnloaded()
+    {
+        if (_statusRefreshTimer.IsRunning) _statusRefreshTimer.Stop();
+    }
+
+    private async Task RefreshStatusSilentlyAsync()
+    {
+        if (_store.ConnectionState != CoreConnectionState.Connected) return;
+        await _store.RefreshStatusAsync(silent: true);
     }
 
     public async Task StartQuickAsync() => await StartAsync(ScanType.Quick);

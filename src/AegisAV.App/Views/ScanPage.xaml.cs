@@ -10,9 +10,12 @@ public sealed partial class ScanPage : Page
     {
         ViewModel = viewModel;
         InitializeComponent();
+        Unloaded += Page_Unloaded;
     }
 
     public ScanViewModel ViewModel { get; }
+
+    private void Page_Unloaded(object sender, RoutedEventArgs e) => ViewModel.OnPageUnloaded();
 
     private async void Page_Loaded(object sender, RoutedEventArgs e)
     {
