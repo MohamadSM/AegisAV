@@ -1,75 +1,164 @@
 # AegisAV
 
-A lightweight, modern Windows Defender management and recovery application built with WinUI 3 and Rust.
+**A lightweight, modern Windows Defender management and recovery application built with WinUI 3 and Rust.**
 
-Current status: **Phase 7 — Smart Protection** (with Threat Center and Action Center foundations). The app reads live protection, configuration, threat, and update freshness data from Microsoft Defender, monitors Defender scans read-only from the event log, starts/cancels Quick and Full scans and updates security intelligence through real UAC elevation prompts with explicit consent, assesses protection health transparently, and keeps persistent scan/threat/action history. AegisAV never modifies Defender settings or removes threats automatically.
+[![CI](https://github.com/MohamadSM/AegisAV/actions/workflows/ci.yml/badge.svg)](https://github.com/MohamadSM/AegisAV/actions/workflows/ci.yml)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+![Platform: Windows 11 x64](https://img.shields.io/badge/platform-Windows%2011%20x64-0078D4)
 
-## Implemented pages
+> **Status: 1.0.0-rc.1 (Release Candidate).** Local-only, no account, no telemetry, no cloud service.
 
-- **Dashboard** — overall status, real-time protection, cloud-delivered protection, tamper protection, security intelligence, engine/platform versions, running mode, Defender flags, last scan timestamps, and Core connection state. Explicit Refresh forces a fresh Defender query.
-- **Protection** — Defender engine/service state, running mode, real-time components (behavior monitoring, IOAV, network inspection), cloud & sample submission settings with raw values (`MAPSReporting`, `CloudBlockLevel`, `SubmitSamplesConsent`), PUA and network protection (`PUAProtection`, `EnableNetworkProtection`), tamper protection, and an "Open Windows Security" button for changes.
-- **Scan** — real scan state from Defender's event log (own, external, scheduled, paused), client-side elapsed timer with no fabricated percentage, Start Quick/Full Scan and Cancel with explicit confirmation dialogs + real UAC elevation, honest notices for UAC decline/errors/timeouts, access-limitation guidance with "Open Windows Security", and persistent scan history with paging (SQLite).
-- **Threat Center** — cached read-only snapshot of Defender threats and detections (`MSFT_MpThreat` / `MSFT_MpThreatDetection`), honest background refresh (the query can take minutes on large histories; 900 s timeout), summary tiles, "only active" filter, paginated threats and detections, per-threat drill-down, raw Defender IDs alongside conservative labels, and remediation guidance via Windows Security.
-- **Smart Protection** — transparent health assessment (7 weighted factors, deterministic 0–100 score and band, recommendations, honest `unknown` when data is missing), unresolved-threat / remediation tracking, and consented security-intelligence update with before/after verification of signature version and update time.
-- **Action Center** — durable local audit trail of every sensitive operation AegisAV initiates (scan start/cancel, signature update) with honest status (`pending`/`succeeded`/`failed`/`declined`), outcome, error code, and reversibility.
-- **Updates** — security intelligence version/freshness, engine/platform versions, recent scan activity, and scan/restart flags, with a note that Defender's own update mechanism handles updates.
-- **Settings** — theme (System/Light/Dark) persisted by Core in `%LOCALAPPDATA%\AegisAV\settings.json`.
+AegisAV sits beside Microsoft Defender — it does not replace it. Defender stays the detection and remediation engine; AegisAV makes its state understandable and gives you careful, consented control where Windows allows it, with a durable local history of everything it does.
 
-Other navigation entries (Application Recovery, History, Reports) remain disabled and are planned for later phases. Defender Offline Scan is deliberately not offered yet (it requires a restart and cannot be cancelled; planned for Emergency Cleanup with explicit consent).
+**Our guardrails:** automatic in protection · cautious with system changes · transparent in operation · respectful of user control.
+
+![AegisAV Dashboard](docs/images/dashboard.png)
+
+## What AegisAV does
+
+| Page | What it gives you |
+|---|---|
+| **Dashboard** | Overall protection status, real-time/cloud/tamper protection, security intelligence version and age, engine/platform versions, Defender flags, last scan times. |
+| **Protection** | Full read-only breakdown of Defender state: engine/service, real-time components, cloud & sample submission (`MAPSReporting`, `CloudBlockLevel`, `SubmitSamplesConsent`), PUA and network protection, tamper protection. |
+| **Smart Protection** | Transparent 7-factor health assessment (0–100 score and band, never hides missing data), recommendations, unresolved-threat tracking, and a consented security-intelligence update with before/after signature verification. |
+| **Scan** | Real scan state from Defender's event log (own, external, scheduled, paused), elapsed time with **no fabricated percentage**, consented Quick/Full scan start and best-effort cancel through a real UAC prompt, and persistent scan history. |
+| **Threat Center** | Cached read-only snapshot of Defender threats and detections with honest background refresh (can take minutes on large histories), summary tiles, active-only filter, pagination and per-threat drill-down. |
+| **Emergency Cleanup** | Deterministic incident level (`normal`/`watch`/`elevated`/`critical`) from protection signals, unresolved-threat analysis, high-volume handling, and guided cleanup steps. **Guidance only** — AegisAV never removes or quarantines anything. |
+| **Application Recovery** | Read-only analysis that maps affected files from unresolved threats to installed applications, checks whether those files still exist, and points to Windows Security / official sources. No automatic repair or reinstall. |
+| **Startup Isolation** | Lists startup entries (HKCU/HKLM Run keys and Startup folders). User-scope entries can be isolated and restored exactly from a local backup with explicit confirmation; machine-scope entries are read-only. No elevation required. |
+| **Action Center** | Append-style local audit trail of every sensitive operation AegisAV initiates (scan start/cancel, signature update, startup disable/restore) with honest status (`pending`/`succeeded`/`failed`/`declined`), outcome and error code. |
+| **History & Alerts** | One correlated local feed of recent Defender detections, scan history and recorded actions, with current-file verification (present/missing) for detections. No desktop notifications or cloud service. |
+| **Updates** | Security intelligence freshness, engine/platform versions, recent scan activity and scan/restart flags. |
+| **Reports** | Local runtime/storage diagnostics and on-demand Markdown or JSON snapshot reports (health, factors, recommendations, unresolved threats, recent scans/actions) that you save or copy yourself. |
+| **Settings** | System/Light/Dark theme stored locally, plus app/Core version and local data information. |
+
+### Verified screenshots
+
+Real captures of the running application against Windows Defender on Windows 11 (Release Candidate build):
+
+| | |
+|---|---|
+| ![Smart Protection](docs/images/smart-protection.png) Smart Protection — transparent factor breakdown | ![Threat Center](docs/images/threat-center.png) Threat Center — cached Defender snapshot |
+| ![Scan](docs/images/scan.png) Scan — real state, no percentage | ![Emergency Cleanup](docs/images/emergency-cleanup.png) Emergency Cleanup — guidance only |
+| ![Application Recovery](docs/images/application-recovery.png) Application Recovery — read-only analysis | ![Reports](docs/images/reports.png) Reports — local diagnostics and export |
+
+More: [Protection](docs/images/protection.png) · [Updates](docs/images/updates.png) · [Settings](docs/images/settings.png) · [Action Center](docs/images/action-center.png)
 
 ## Architecture
 
-- `src/AegisAV.App` — WinUI 3 (Windows App SDK 1.7) desktop app, MVVM, Mica backdrop, NavigationView shell. `DefenderStore` shares the Defender overview between pages, `ScanStore` shares scan status and applies `scan.status` push events; `CoreClient` handles the IPC process lifecycle.
-- `src/AegisAV.Contracts` — UI-independent IPC contracts (protocol v5: requests, responses, models, errors, scan/threat/smart/action contracts) using `System.Text.Json`.
-- `src/aegis-core` — Rust Core process. Newline-delimited JSON over stdin/stdout (`--stdio`); all logs go to stderr. Defender data is read with fixed, allowlisted, read-only PowerShell scripts (`Get-MpComputerStatus` + selected `Get-MpPreference` fields; `Get-CimInstance` threat snapshot; event-log monitor) with hard timeouts, process cleanup, single-flight coordination, and caches. SQLite (`rusqlite` bundled, `%LOCALAPPDATA%\AegisAV\aegis.db`, schema v3) stores scan history, threat snapshot, and actions. The `scan` module drives the scan state machine and launches `aegis-core.exe --elevated-scan <start-quick|start-full|cancel|update-signatures>` via `ShellExecuteExW("runas")` after explicit user consent; the elevated helper runs fixed `MpCmdRun.exe` arguments or the fixed `Update-MpSignature` script only. `smart` computes the health assessment and orchestrates signature updates with verification.
+```mermaid
+flowchart LR
+  UI["AegisAV.App<br/>WinUI 3 · C# · MVVM"] <-->|"NDJSON IPC over stdin/stdout<br/>protocol v7 · 25 allowlisted methods"| Core["aegis-core<br/>Rust · single process"]
+  Core -->|"fixed read-only PowerShell scripts<br/>timeouts · output caps · kill on exit"| Defender["Microsoft Defender<br/>Get-MpComputerStatus · Get-MpPreference<br/>Operational event log · MSFT_MpThreat"]
+  Core -->|"ShellExecuteExW runas + consent:true"| Helper["aegis-core --elevated-scan<br/>MpCmdRun.exe · Update-MpSignature"]
+  Core <-->|"WAL · schema v4"| DB[("SQLite aegis.db<br/>scans · threats · actions · isolations")]
+  Core <-->|"read-only + user-scope writes"| Startup["Startup locations<br/>HKCU/HKLM Run · Startup folders"]
+```
 
-See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md), [docs/API-CONTRACTS.md](docs/API-CONTRACTS.md), [docs/SECURITY.md](docs/SECURITY.md), [docs/SCAN-CAPABILITY-PROBE.md](docs/SCAN-CAPABILITY-PROBE.md), [docs/SCAN-MANAGER-DESIGN.md](docs/SCAN-MANAGER-DESIGN.md), and [docs/ROADMAP.md](docs/ROADMAP.md).
+- **`src/AegisAV.App`** — WinUI 3 (Windows App SDK 1.7) desktop app, C#/.NET 10, MVVM with CommunityToolkit.Mvvm, Mica backdrop, NavigationView shell. `CoreClient` supervises the Core process and IPC; `DefenderStore`/`ScanStore` share live state across pages.
+- **`src/AegisAV.Contracts`** — UI-independent wire contracts (protocol v7: requests, models, errors).
+- **`src/aegis-core`** — Rust Core process. Owns Defender integration, PowerShell invocation, elevation helper, SQLite storage, health/emergency/recovery logic, reports, and structured logging (stderr only; stdout is protocol-only).
 
-## Build
+**Stack:** WinUI 3 · Windows App SDK 1.7 · .NET 10 · C# 13 · CommunityToolkit.Mvvm 8.4 · Rust (edition 2021) · serde · rusqlite (bundled SQLite, WAL) · NDJSON IPC · GitHub Actions CI/release.
 
-Requirements (present on the development machine):
+Deeper reading: [Architecture](docs/ARCHITECTURE.md) · [IPC API Contracts (v7)](docs/API-CONTRACTS.md) · [Security model](docs/SECURITY.md) · [Roadmap](docs/ROADMAP.md) · [Threat Center notes](docs/THREAT-CENTER.md) · [Scan Manager design](docs/SCAN-MANAGER-DESIGN.md) · [Scan capability probe](docs/SCAN-CAPABILITY-PROBE.md) · [Building](docs/BUILDING.md).
 
-- Windows 11, .NET SDK 10
-- Windows App SDK 1.7 (NuGet cache) and Windows App Runtime 1.7 (installed)
-- GNU Rust toolchain at `%USERPROFILE%\.rustup\toolchains\stable-x86_64-pc-windows-gnu` (used with `rust-lld` and `link-self-contained=yes` via `.cargo/config.toml`)
+## Installation
+
+### Option A — Portable release (recommended)
+
+1. Download `AegisAV-<version>-win-x64.zip` (and `.sha256`) from [Releases](https://github.com/MohamadSM/AegisAV/releases).
+2. Verify the SHA-256 checksum, then extract the zip to any folder.
+3. Requirements: Windows 11 x64 (build 19041 or later), the [.NET 10 Desktop Runtime](https://dotnet.microsoft.com/download/dotnet/10.0), and the [Windows App Runtime 1.7 (x64)](https://learn.microsoft.com/windows/apps/windows-app-sdk/downloads).
+4. Run `AegisAV.App.exe`.
+
+The app is portable and unpackaged: no installer and no admin rights are needed to run it. Local data lives in `%LOCALAPPDATA%\AegisAV` (`aegis.db`, `settings.json`, `startup-backup/`); delete the extracted folder and that data folder to remove it completely.
+
+### Option B — Build from source
+
+Requirements:
+
+- Windows 11 x64 with .NET SDK 10
+- Rust toolchain (stable). The development machine uses `stable-x86_64-pc-windows-gnu` with `rust-lld` (configured in `.cargo/config.toml`); on GitHub's Windows runners the default MSVC toolchain works unchanged.
+- Windows App Runtime 1.7 installed to run the app
 
 ```powershell
+git clone https://github.com/MohamadSM/AegisAV.git
+cd AegisAV
+
+# Debug build (Rust core + WinUI app, copies core next to the app)
 powershell -NoProfile -ExecutionPolicy Bypass -File scripts\build.ps1
 powershell -NoProfile -ExecutionPolicy Bypass -File scripts\run.ps1
+
+# Release build + portable zip + SHA-256 in artifacts\
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts\build-release.ps1
+
+# Tests (from the repository root)
+cargo fmt --all -- --check
+cargo clippy --manifest-path src/aegis-core/Cargo.toml --all-targets -- -D warnings
+cargo test --manifest-path src/aegis-core/Cargo.toml
 ```
 
-Tests (run from the repository root; 125 unit + 21 integration tests):
+See [docs/BUILDING.md](docs/BUILDING.md) for toolchain details, test gating (`AEGIS_REQUIRE_LIVE_DEFENDER=1`), and known WinUI/XAML compiler pitfalls.
 
-```powershell
-$env:Path = "$env:USERPROFILE\.rustup\toolchains\stable-x86_64-pc-windows-gnu\bin;$env:Path"
-cargo test
-```
+## Safety and privacy
 
-The integration tests only use read-only endpoints and invalid-parameter rejection (including `threats.*` reads, `actions.list`, `smart.get_health`/`get_update_status`, and invalid `smart.update_signatures` requests). They never trigger a real UAC prompt, real scan, real cancellation, or real signature update. Live-environment checks that need Defender scan history/events are gated by `AEGIS_REQUIRE_LIVE_DEFENDER=1`.
+- **Read-only by default.** Defender state, threat snapshots, scan events, installed apps, and startup inventory are read with fixed, allowlisted, read-only PowerShell scripts or Win32 read APIs. No user input is ever interpolated into a script, and there is no arbitrary command execution.
+- **Elevation only when you ask for it.** Starting/cancelling a scan and updating signatures launch a single-purpose helper (`aegis-core.exe --elevated-scan start-quick|start-full|cancel|update-signatures`) via `ShellExecuteExW("runas")` — a real Windows UAC prompt — only after an explicit confirmation dialog and the literal `consent: true` parameter. Declining UAC is a normal, recorded outcome. No UAC bypass, no stored credentials, no service or scheduled task.
+- **Never silent system changes.** AegisAV never changes Defender settings, exclusions, policies, or quarantine; never removes, quarantines, allows, or restores threats; never repairs or reinstalls applications; and never touches machine-scope startup entries. Emergency Cleanup and Application Recovery are guidance and analysis only.
+- **Reversible startup isolation.** Only user-scope entries (HKCU Run values, files in your Startup folder) can be isolated. The original registry value + kind or file is backed up under `%LOCALAPPDATA%\AegisAV\startup-backup\` first, every change is recorded in Action Center, and restore refuses (`conflict`) instead of overwriting if the original target already exists.
+- **Local-only data.** No account, no telemetry, no network calls. Reports and exports are generated locally and saved only where you choose; the UI warns that reports can contain threat names and local paths.
+- **Honest reporting.** Missing data is shown as unknown/unavailable and scores 0 in health — never as healthy. Scan progress has no percentage because Windows does not expose one. Timeouts, declined UAC, failed verification, and pending actions after a crash are displayed as they are.
 
-Rust workspace / IDE tooling: the repository root has a `Cargo.toml` workspace (`members = ["src/aegis-core"]`, `resolver = "2"`) and `.cargo/config.toml` keeps `target-dir = "src/aegis-core/target"` so existing build paths are unchanged. `rust-analyzer` 1.99.1 (matching the GNU toolchain) is installed as a rustup component and the official `rust-analyzer-lsp@claude-plugins-official` plugin is enabled for Claude Code.
+Full details: [SECURITY.md](SECURITY.md) and [docs/SECURITY.md](docs/SECURITY.md). To report a vulnerability privately, use GitHub's security advisory feature — please do not open a public issue.
 
-The WinUI project sets `EnablePriGenTooling=false`, `EnableCoreMrtTooling=false`, and `EnableMsixTooling=true` so it uses the Windows App SDK's bundled Msix/PRI build tasks; the legacy Visual Studio-dependent AppxPackage tasks are not installed on this machine.
+## Testing and CI
 
-Build note: the Windows App SDK 1.7 XAML compiler exits with code 1 and no diagnostics on certain malformed XAML (for example, a property element such as `<Grid.RowDefinitions>` placed after a content child, or any C# compile error in the project). Keep property elements before content children, and make sure C# compiles when investigating MSB3073.
+- **175 Rust tests** (151 unit + 24 integration) cover storage/migrations, IPC parsing and strict validation, settings persistence, Defender overview parsing/caching, scan event parsing, the scan state machine, event-log monitor, elevation helper argument/exit-code logic, threat snapshot parsing/dedupe, smart health and update orchestration, emergency levels, startup isolation with an injected fake backend, recovery mapping, the notification feed, diagnostics, reports, and IPC contract checks.
+- Integration tests **never** run a real scan, real cancel, UAC prompt, signature update, or startup mutation — they use read-only endpoints and invalid-request rejection only. Live-environment checks are gated by `AEGIS_REQUIRE_LIVE_DEFENDER=1`.
+- [`.github/workflows/ci.yml`](.github/workflows/ci.yml) runs on every push/PR: `cargo fmt --check`, `cargo clippy -D warnings`, `cargo test`, `cargo audit` dependency vulnerability check, `dotnet list package --vulnerable`, and a Release WinUI build.
+- [`.github/workflows/release.yml`](.github/workflows/release.yml) runs on version tags (`v*`): builds and tests, produces `AegisAV-<version>-win-x64.zip` + `.sha256`, and publishes a GitHub Release with the artifact and notes.
 
-## Security guardrails (current phase)
+## Roadmap
 
-- No Defender configuration changes, exclusions, quarantine operations, remediation, or startup modifications. Scan control only starts/cancels Quick and Full scans through Defender's own `MpCmdRun.exe`; Defender performs any threat actions under its own settings.
-- Both PowerShell scripts (overview query and event-log monitor) are fixed compile-time constants; no user input is ever interpolated into them. No arbitrary command execution from the UI; IPC methods are a fixed allowlist.
-- Core and UI stay unelevated. Starting or cancelling a scan happens only in a single-purpose elevated helper launched via a real UAC prompt after an explicit confirmation dialog and the literal `consent: true` parameter; declining UAC starts nothing and is never retried automatically. No UAC bypass, no stored credentials.
-- Scan state is reported only from Defender's event log; there is no percentage progress. Cancellation is reported stopped only on Defender's stopped/finished events; timeouts and failures are shown honestly.
-- Signature updates run only through the consented UAC helper (`Update-MpSignature` fixed script); AegisAV verifies the result by re-reading Defender's signature version and update time and reports unchanged/failed verification honestly.
-- Threat Center is read-only: it never removes, quarantines, allows, or restores anything. Defender's slow WMI provider is queried only by a background refresh with a 900 s timeout; page reads use the local SQLite snapshot.
-- Unavailable data is shown as unavailable; no fabricated security values. Health factors score missing data as `unknown` (0) rather than healthy.
-- "Open Windows Security" only launches the official Windows Security app; AegisAV does not change settings itself.
+| Phase | Scope | Status (1.0.0-rc.1) |
+|---|---|---|
+| 0 | Environment and capability inspection | Done |
+| 1 | Foundation: WinUI 3 shell, Rust Core, NDJSON IPC, themes, settings | Done |
+| 2 | GitHub repository, CI/CD, release pipeline, documentation | Done (public visibility pending owner approval) |
+| 3 | GitHub profile README | Prepared locally (publishing pending owner approval) |
+| 4 | Defender read-only overview, Protection & Updates pages | Done |
+| 5 | Scan Manager (monitor, Quick/Full start & cancel, history) | Implemented; live UAC/scan/cancel test pending owner approval |
+| 6 | Threat Center | Done, live-verified read-only |
+| 7 | Smart Protection (health assessment, consented signature update + verification) | Implemented; live UAC/update test pending owner approval |
+| 8 | Emergency Cleanup (incident levels, guidance, high-volume handling) | Done (backend + UI, tested) |
+| 9 | Application Recovery (affected-file → app mapping, integrity check) | Done read-only/guided (automatic repair not implemented by design) |
+| 10 | Startup Isolation (inventory, user-scope isolate/restore) | Done user-scope (machine-scope read-only) |
+| 11 | Notification Manager (correlated local feed, current-file verification) | Done in-app feed (no desktop toasts) |
+| 12 | Stability Manager (bounds, timeouts, caches, paging, crash resilience) | Done (documented in ARCHITECTURE.md) |
+| 13 | Action Center (audit trail, outcomes, startup actions) | Done |
+| 14 | Settings, Reports, packaging, security audit, release candidate | Done — 1.0.0-rc.1 artifact built and smoke-tested |
+
+Remaining items and known limitations are tracked in `CHANGELOG.md`, `PROJECT-STATUS.md`, and GitHub issues.
 
 ## Known limitations
 
-- Scan percentage progress is not available from Windows APIs; the UI shows state + elapsed time only.
-- Cancellation is best-effort (`MpCmdRun.exe -Scan -Cancel`); pause/resume control, custom-path scans, and Offline Scan are not offered in this phase (offline scan is planned for Emergency Cleanup with explicit consent).
-- Live UAC / real scan / real cancel / real signature-update behavior is pending a separate approved manual test; automated tests cover the state machine, health/update orchestration, monitor, storage, IPC validation, and UI with fake/read-only inputs only. Threat Center refresh was verified live read-only (real 1,232-row/2,479-detection Defender store; 61 unique threats after deduplication).
-- No Emergency Cleanup, Application Recovery, Startup Isolation, Notification Manager, desktop notifications, or Reports yet (later phases); Action Center is read-only (no undo operations yet).
-- Update history/results/errors are not collected yet; the Updates page reports Defender's current freshness and version state only.
-- App is unpackaged and framework-dependent on Windows App Runtime 1.7; MSIX packaging is planned for the release phase.
-- C# UI/ViewModel automated tests are not set up yet (Rust Core tests cover IPC, parsing, caching, settings, scan state machine, event monitor, storage, and helper logic).
+- **Live elevation paths are not yet exercised automatically.** Real UAC scan start, cancel, and signature update flows are covered by unit tests, state-machine tests and helper argument/exit-code tests, but require an approved manual test before a final Stable release.
+- **Offline Scan and custom-path scan start are not offered.** Offline scan reboots into a separate environment and cannot be cancelled; custom-path scanning is not exposed.
+- Scan progress percentage, pause/resume control, and custom scans are not available; cancellation is best-effort and confirmed only by Defender's own events.
+- **Machine-scope startup entries are read-only.** Disabling HKLM Run or all-users Startup entries would require administrator rights and is not implemented.
+- **Application Recovery is read-only/guided.** No automatic repair, reinstall, or file replacement is performed.
+- **Emergency Cleanup is guidance only.** No automatic remediation or cleanup is performed.
+- **No desktop toast notifications** and no background tray agent; History & Alerts is an in-app feed.
+- Defender's threat WMI provider is slow and variable (measured 221 s – 3 m 41 s for a full snapshot on the development machine); snapshots are refreshed only on demand in the background and read from SQLite.
+- If Core crashes mid-operation, pending action rows remain `pending` in Action Center (no silent rewrite).
+- The app is unpackaged and framework-dependent on the .NET 10 Desktop Runtime and Windows App Runtime 1.7; MSIX packaging is not provided in this release.
+- Automated tests cover the Rust Core; the WinUI layer is verified by build cleanliness and manual/off-screen UI checks.
+
+## Contributing
+
+Contributions are welcome — see [CONTRIBUTING.md](CONTRIBUTING.md) and [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md). Security-sensitive changes get extra scrutiny and must preserve the guardrails above.
+
+## License
+
+[MIT](LICENSE) © 2026 AegisAV contributors. Third-party components are listed in [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md).

@@ -31,7 +31,13 @@ pub fn run_fixed_script(
     timeout: Duration,
     shutdown: &AtomicBool,
 ) -> Result<PsOutput, PsRunError> {
-    run_fixed_script_with_limits(script, timeout, MAX_STDOUT_BYTES, MAX_STDERR_BYTES, shutdown)
+    run_fixed_script_with_limits(
+        script,
+        timeout,
+        MAX_STDOUT_BYTES,
+        MAX_STDERR_BYTES,
+        shutdown,
+    )
 }
 
 /// Same as `run_fixed_script` with configurable output caps (for large read-only snapshots).
@@ -50,7 +56,9 @@ pub fn run_fixed_script_with_limits(
         .stderr(Stdio::piped())
         .creation_flags(CREATE_NO_WINDOW);
 
-    let mut child = command.spawn().map_err(|e| PsRunError::Spawn(e.to_string()))?;
+    let mut child = command
+        .spawn()
+        .map_err(|e| PsRunError::Spawn(e.to_string()))?;
 
     if let Some(mut stdin) = child.stdin.take() {
         let _ = stdin.write_all(script.as_bytes());
@@ -117,33 +125,6 @@ fn terminate(child: &mut Child) {
     let _ = child.wait();
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn output_cap_truncates_stdout_for_custom_limits() {
-        let shutdown = AtomicBool::new(false);
-        let script = "Write-Output ('x' * 200)";
-        let output = run_fixed_script_with_limits(script, Duration::from_secs(30), 32, 1024, &shutdown)
-            .expect("script should run");
-        assert!(output.success);
-        assert!(output.stdout.contains("[output truncated]"));
-        assert!(output.stdout.len() < 100);
-    }
-
-    #[test]
-    fn fixed_script_returns_large_output_when_cap_allows() {
-        let shutdown = AtomicBool::new(false);
-        let script = "Write-Output ('y' * 100)";
-        let output = run_fixed_script_with_limits(script, Duration::from_secs(30), 4096, 1024, &shutdown)
-            .expect("script should run");
-        assert!(output.success);
-        assert!(!output.stdout.contains("[output truncated]"));
-        assert!(output.stdout.contains(&"y".repeat(100)));
-    }
-}
-
 fn read_capped<R: Read>(mut reader: R, max_bytes: usize) -> String {
     let mut collected: Vec<u8> = Vec::new();
     let mut buffer = [0u8; 4096];
@@ -171,4 +152,33 @@ fn read_capped<R: Read>(mut reader: R, max_bytes: usize) -> String {
         text.push_str("\n[output truncated]");
     }
     text
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn output_cap_truncates_stdout_for_custom_limits() {
+        let shutdown = AtomicBool::new(false);
+        let script = "Write-Output ('x' * 200)";
+        let output =
+            run_fixed_script_with_limits(script, Duration::from_secs(30), 32, 1024, &shutdown)
+                .expect("script should run");
+        assert!(output.success);
+        assert!(output.stdout.contains("[output truncated]"));
+        assert!(output.stdout.len() < 100);
+    }
+
+    #[test]
+    fn fixed_script_returns_large_output_when_cap_allows() {
+        let shutdown = AtomicBool::new(false);
+        let script = "Write-Output ('y' * 100)";
+        let output =
+            run_fixed_script_with_limits(script, Duration::from_secs(30), 4096, 1024, &shutdown)
+                .expect("script should run");
+        assert!(output.success);
+        assert!(!output.stdout.contains("[output truncated]"));
+        assert!(output.stdout.contains(&"y".repeat(100)));
+    }
 }

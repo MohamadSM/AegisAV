@@ -1,0 +1,54 @@
+name: Feature request
+description: Suggest a new capability or improvement
+title: "feat: "
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        AegisAV's guardrails: Defender stays the detection/remediation engine; no automatic remediation, quarantine, Defender configuration changes, or silent system changes. Requests must respect these.
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem or need
+      description: What user problem would this solve?
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed solution
+      description: Describe the behavior, UI, and any consent/undo/verification requirements.
+    validations:
+      required: true
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      options:
+        - Dashboard / Protection / Updates
+        - Smart Protection
+        - Scan
+        - Threat Center
+        - Emergency Cleanup
+        - Application Recovery
+        - Startup Isolation
+        - Action Center / History / Reports
+        - Settings
+        - Build / tooling / docs
+        - Other
+    validations:
+      required: true
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives considered (optional)
+  - type: checkboxes
+    id: safety
+    attributes:
+      label: Safety check
+      options:
+        - label: This request does not require AegisAV to automatically remove/quarantine threats or change Defender/Windows security settings.
+          required: true
+        - label: I understand any system-changing feature will need explicit user consent, honest outcome reporting, and documentation.
+          required: true

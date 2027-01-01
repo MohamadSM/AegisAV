@@ -9,6 +9,9 @@ public partial class App : Application
     private MainWindow? _window;
     private CoreClient? _coreClient;
 
+    /// <summary>Main window handle source for pickers and interop (set on launch).</summary>
+    public static Window? MainWindow { get; private set; }
+
     public App()
     {
         InitializeComponent();
@@ -22,6 +25,7 @@ public partial class App : Application
         };
         _coreClient = new CoreClient(options);
         _window = new MainWindow(_coreClient);
+        MainWindow = _window;
         _window.Closed += OnWindowClosed;
         _window.Activate();
     }

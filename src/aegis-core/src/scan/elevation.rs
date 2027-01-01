@@ -109,17 +109,25 @@ pub fn exit_code_message(action: HelperAction, code: i32) -> String {
             HelperAction::UpdateSignatures => "Signature update command completed.".to_string(),
             _ => "The Defender operation completed.".to_string(),
         },
-        helper_exit::ACCESS_DENIED => "Windows denied the Defender operation (access denied).".to_string(),
-        helper_exit::DEFENDER_ERROR => "Defender reported an error while performing the operation.".to_string(),
+        helper_exit::ACCESS_DENIED => {
+            "Windows denied the Defender operation (access denied).".to_string()
+        }
+        helper_exit::DEFENDER_ERROR => {
+            "Defender reported an error while performing the operation.".to_string()
+        }
         helper_exit::MPCMD_NOT_FOUND => {
             "MpCmdRun.exe was not found in the expected Defender installation location.".to_string()
         }
-        helper_exit::CANCEL_TIMEOUT => "The cancel operation timed out waiting for Defender.".to_string(),
+        helper_exit::CANCEL_TIMEOUT => {
+            "The cancel operation timed out waiting for Defender.".to_string()
+        }
         helper_exit::SIGNATURE_TIMEOUT => {
             "The signature update timed out waiting for Windows Defender.".to_string()
         }
         helper_exit::INVALID_ARGS => "The elevated helper received invalid arguments.".to_string(),
-        helper_exit::SPAWN_FAILED => "The elevated helper could not start MpCmdRun.exe.".to_string(),
+        helper_exit::SPAWN_FAILED => {
+            "The elevated helper could not start MpCmdRun.exe.".to_string()
+        }
         other => format!("The elevated helper exited with code {other}."),
     }
 }
@@ -365,14 +373,20 @@ fn launch_blocking(action: HelperAction, callback: LauncherCallback) {
         h_icon_or_monitor: std::ptr::null_mut(),
         h_process: std::ptr::null_mut(),
     };
-    log::info("scan_elevation_requested", &format!("action={}", action.as_arg()));
+    log::info(
+        "scan_elevation_requested",
+        &format!("action={}", action.as_arg()),
+    );
     // SAFETY: `info` is a correctly sized SHELLEXECUTEINFOWW with valid null-terminated strings.
     let executed = unsafe { ShellExecuteExW(&mut info) };
     if executed == 0 {
         let err = std::io::Error::last_os_error();
         let code = err.raw_os_error().unwrap_or(0);
         if code == ERROR_CANCELLED {
-            log::info("scan_elevation_cancelled", &format!("action={}", action.as_arg()));
+            log::info(
+                "scan_elevation_cancelled",
+                &format!("action={}", action.as_arg()),
+            );
             callback(action, LauncherEvent::LaunchCancelled);
         } else {
             log::warn(
@@ -425,7 +439,10 @@ mod tests {
 
     #[test]
     fn update_signatures_action_is_allowlisted_and_uses_a_fixed_script() {
-        let args = vec!["--elevated-scan".to_string(), "update-signatures".to_string()];
+        let args = vec![
+            "--elevated-scan".to_string(),
+            "update-signatures".to_string(),
+        ];
         assert_eq!(
             parse_elevated_helper_args(&args),
             Some(HelperAction::UpdateSignatures)
@@ -443,15 +460,24 @@ mod tests {
             assert!(!SIGNATURE_UPDATE_SCRIPT.contains(forbidden));
         }
         assert!(mpcmd_run_args(HelperAction::UpdateSignatures).is_empty());
-        assert!(exit_code_message(HelperAction::UpdateSignatures, helper_exit::SIGNATURE_TIMEOUT)
-            .contains("timed out"));
-        assert!(exit_code_message(HelperAction::UpdateSignatures, helper_exit::OK).contains("completed"));
+        assert!(exit_code_message(
+            HelperAction::UpdateSignatures,
+            helper_exit::SIGNATURE_TIMEOUT
+        )
+        .contains("timed out"));
+        assert!(
+            exit_code_message(HelperAction::UpdateSignatures, helper_exit::OK)
+                .contains("completed")
+        );
     }
 
     #[test]
     fn elevated_helper_args_are_strictly_allowlisted() {
         let ok = vec!["--elevated-scan".to_string(), "start-quick".to_string()];
-        assert_eq!(parse_elevated_helper_args(&ok), Some(HelperAction::StartQuick));
+        assert_eq!(
+            parse_elevated_helper_args(&ok),
+            Some(HelperAction::StartQuick)
+        );
         let ok = vec!["--elevated-scan".to_string(), "cancel".to_string()];
         assert_eq!(parse_elevated_helper_args(&ok), Some(HelperAction::Cancel));
         let extra = vec![
@@ -485,7 +511,7 @@ mod tests {
 
     #[test]
     fn version_keys_order_platform_directories_numerically() {
-        let mut names = vec!["4.18.26110.9-0", "4.18.26110.10-0", "4.18.25100.5-0"];
+        let mut names = ["4.18.26110.9-0", "4.18.26110.10-0", "4.18.25100.5-0"];
         names.sort_by_key(|n| version_key(n));
         assert_eq!(names.last(), Some(&"4.18.26110.10-0"));
         assert_eq!(version_key("4.18.26110.10-0"), vec![4, 18, 26110, 10, 0]);
@@ -503,7 +529,10 @@ mod tests {
     #[test]
     fn mpcmdrun_resolves_to_an_existing_defender_binary_if_present() {
         if let Some(path) = resolve_mpcmdrun_path() {
-            assert!(path.is_file(), "resolved MpCmdRun path must exist: {path:?}");
+            assert!(
+                path.is_file(),
+                "resolved MpCmdRun path must exist: {path:?}"
+            );
             assert_eq!(
                 path.file_name().and_then(OsStr::to_str),
                 Some("MpCmdRun.exe")
@@ -515,8 +544,14 @@ mod tests {
 
     #[test]
     fn helper_action_args_roundtrip_and_are_allowlisted() {
-        assert_eq!(HelperAction::from_arg("start-quick"), Some(HelperAction::StartQuick));
-        assert_eq!(HelperAction::from_arg("start-full"), Some(HelperAction::StartFull));
+        assert_eq!(
+            HelperAction::from_arg("start-quick"),
+            Some(HelperAction::StartQuick)
+        );
+        assert_eq!(
+            HelperAction::from_arg("start-full"),
+            Some(HelperAction::StartFull)
+        );
         assert_eq!(HelperAction::from_arg("cancel"), Some(HelperAction::Cancel));
         assert_eq!(HelperAction::from_arg("start-custom"), None);
         assert_eq!(HelperAction::from_arg("offline"), None);
@@ -524,17 +559,32 @@ mod tests {
         for action in HelperAction::ALL {
             assert_eq!(HelperAction::from_arg(action.as_arg()), Some(action));
         }
-        assert_eq!(HelperAction::from_scan_type(ScanType::Quick), Some(HelperAction::StartQuick));
-        assert_eq!(HelperAction::from_scan_type(ScanType::Full), Some(HelperAction::StartFull));
+        assert_eq!(
+            HelperAction::from_scan_type(ScanType::Quick),
+            Some(HelperAction::StartQuick)
+        );
+        assert_eq!(
+            HelperAction::from_scan_type(ScanType::Full),
+            Some(HelperAction::StartFull)
+        );
         assert_eq!(HelperAction::from_scan_type(ScanType::Custom), None);
         assert_eq!(HelperAction::from_scan_type(ScanType::Unknown), None);
     }
 
     #[test]
     fn exit_codes_map_to_honest_messages() {
-        assert!(exit_code_message(HelperAction::StartQuick, helper_exit::ACCESS_DENIED).contains("access denied"));
-        assert!(exit_code_message(HelperAction::Cancel, helper_exit::DEFENDER_ERROR).contains("Defender reported an error"));
-        assert!(exit_code_message(HelperAction::StartFull, helper_exit::MPCMD_NOT_FOUND).contains("MpCmdRun.exe"));
+        assert!(
+            exit_code_message(HelperAction::StartQuick, helper_exit::ACCESS_DENIED)
+                .contains("access denied")
+        );
+        assert!(
+            exit_code_message(HelperAction::Cancel, helper_exit::DEFENDER_ERROR)
+                .contains("Defender reported an error")
+        );
+        assert!(
+            exit_code_message(HelperAction::StartFull, helper_exit::MPCMD_NOT_FOUND)
+                .contains("MpCmdRun.exe")
+        );
         assert!(exit_code_message(HelperAction::StartQuick, 99).contains("99"));
     }
 }

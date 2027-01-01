@@ -56,7 +56,9 @@ impl SmartService {
     }
 
     fn lock_update(&self) -> MutexGuard<'_, UpdateState> {
-        self.update.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+        self.update
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
     }
 
     pub fn get_update_status(&self) -> SignatureUpdateStatus {
@@ -83,7 +85,10 @@ impl SmartService {
                 Some(store) => match store.list_unresolved_threats(10) {
                     Ok((items, total)) => (items, total),
                     Err(err) => {
-                        log::warn("unresolved_threats_query_failed", &sanitize_message(&err.to_string(), 160));
+                        log::warn(
+                            "unresolved_threats_query_failed",
+                            &sanitize_message(&err.to_string(), 160),
+                        );
                         (Vec::new(), 0)
                     }
                 },
@@ -93,14 +98,15 @@ impl SmartService {
             (Vec::new(), 0)
         };
 
-        let mut factors = Vec::with_capacity(7);
-        factors.push(evaluate_realtime(overview.as_ref().map(|o| &o.status), &overview_error));
-        factors.push(evaluate_active_threats(threats_loaded, &summary));
-        factors.push(evaluate_signatures(overview.as_ref().map(|o| &o.status), &overview_error));
-        factors.push(evaluate_tamper(overview.as_ref().map(|o| &o.status), &overview_error));
-        factors.push(evaluate_running_mode(overview.as_ref().map(|o| &o.status), &overview_error));
-        factors.push(evaluate_quick_scan(overview.as_ref().map(|o| &o.status), &overview_error));
-        factors.push(evaluate_full_scan(overview.as_ref().map(|o| &o.status), &overview_error));
+        let factors = vec![
+            evaluate_realtime(overview.as_ref().map(|o| &o.status), &overview_error),
+            evaluate_active_threats(threats_loaded, &summary),
+            evaluate_signatures(overview.as_ref().map(|o| &o.status), &overview_error),
+            evaluate_tamper(overview.as_ref().map(|o| &o.status), &overview_error),
+            evaluate_running_mode(overview.as_ref().map(|o| &o.status), &overview_error),
+            evaluate_quick_scan(overview.as_ref().map(|o| &o.status), &overview_error),
+            evaluate_full_scan(overview.as_ref().map(|o| &o.status), &overview_error),
+        ];
 
         let score: i64 = factors.iter().map(|f| f.earned).sum::<i64>().clamp(0, 100);
         let critical_fail = factors.iter().any(|f| {
@@ -110,9 +116,12 @@ impl SmartService {
                     "realtime_protection" | "signatures" | "active_threats"
                 )
         });
-        let any_issue = factors
-            .iter()
-            .any(|f| matches!(f.status, HealthFactorStatus::Warn | HealthFactorStatus::Fail));
+        let any_issue = factors.iter().any(|f| {
+            matches!(
+                f.status,
+                HealthFactorStatus::Warn | HealthFactorStatus::Fail
+            )
+        });
         let band = if critical_fail || score < 60 {
             "at_risk"
         } else if score >= 85 && !any_issue {
@@ -157,10 +166,12 @@ impl SmartService {
                     "A signature update is already in progress.",
                 ));
             }
-            let action_id = self
-                .config
-                .action_log
-                .begin(ACTION_UPDATE_SIGNATURES, Some("signatures"), false, None);
+            let action_id = self.config.action_log.begin(
+                ACTION_UPDATE_SIGNATURES,
+                Some("signatures"),
+                false,
+                None,
+            );
             state.action_id = action_id;
             state.status = SignatureUpdateStatus {
                 phase: SignatureUpdatePhase::RequestingApproval,
@@ -169,7 +180,8 @@ impl SmartService {
                 before: None,
                 after: None,
                 verified: None,
-                message: "Preparing the signature update and requesting Windows approval…".to_string(),
+                message: "Preparing the signature update and requesting Windows approval…"
+                    .to_string(),
                 last_error: None,
             };
             state.status.clone()
@@ -196,7 +208,10 @@ impl SmartService {
         (self.config.on_update_status)(status);
 
         if self.config.shutdown.load(Ordering::SeqCst) {
-            self.complete_declined("Core is shutting down. Signatures were not updated.", "shutting_down");
+            self.complete_declined(
+                "Core is shutting down. Signatures were not updated.",
+                "shutting_down",
+            );
             return;
         }
         let weak = self
@@ -362,12 +377,9 @@ impl SmartService {
             let status = state.status.clone();
             let action_id = state.action_id.take();
             drop(state);
-            self.config.action_log.finish(
-                action_id,
-                ActionStatus::Succeeded,
-                Some(&message),
-                None,
-            );
+            self.config
+                .action_log
+                .finish(action_id, ActionStatus::Succeeded, Some(&message), None);
             status
         };
         (self.config.on_update_status)(status);
@@ -426,7 +438,9 @@ impl SmartService {
             Err(err) => {
                 let detail = sanitize_message(&err.message, 220);
                 (
-                    format!("Update command completed, but verification with Defender failed: {detail}"),
+                    format!(
+                        "Update command completed, but verification with Defender failed: {detail}"
+                    ),
                     Some(detail),
                     ActionStatus::Succeeded,
                 )
@@ -466,7 +480,10 @@ fn signature_info(status: &DefenderStatus) -> SignatureInfo {
     }
 }
 
-fn verification_result(before: &Option<SignatureInfo>, after: &Option<SignatureInfo>) -> Option<bool> {
+fn verification_result(
+    before: &Option<SignatureInfo>,
+    after: &Option<SignatureInfo>,
+) -> Option<bool> {
     let (Some(b), Some(a)) = (before, after) else {
         return None;
     };
@@ -515,7 +532,8 @@ fn evaluate_realtime(status: Option<&DefenderStatus>, error: &Option<String>) ->
             overview_unavailable_detail(error),
         );
     };
-    if status.am_service_enabled && status.antivirus_enabled && status.real_time_protection_enabled {
+    if status.am_service_enabled && status.antivirus_enabled && status.real_time_protection_enabled
+    {
         factor(
             "realtime_protection",
             "Real-time protection",
@@ -537,7 +555,10 @@ fn evaluate_realtime(status: Option<&DefenderStatus>, error: &Option<String>) ->
     }
 }
 
-fn evaluate_active_threats(loaded: bool, summary: &crate::threats::types::ThreatSummary) -> HealthFactor {
+fn evaluate_active_threats(
+    loaded: bool,
+    summary: &crate::threats::types::ThreatSummary,
+) -> HealthFactor {
     if !loaded {
         return factor(
             "active_threats",
@@ -885,7 +906,10 @@ fn build_recommendations(
                 kind: "open_windows_security".to_string(),
             });
         }
-        if matches!(status_of("signatures"), HealthFactorStatus::Fail | HealthFactorStatus::Warn) {
+        if matches!(
+            status_of("signatures"),
+            HealthFactorStatus::Fail | HealthFactorStatus::Warn
+        ) {
             let detail = match status {
                 Some(s) => format!(
                     "Defender reports security intelligence {} (age {} day(s), out of date={}). You can update signatures from here; Windows will ask for approval.",
@@ -900,7 +924,10 @@ fn build_recommendations(
                 kind: "update_signatures".to_string(),
             });
         }
-        if matches!(status_of("quick_scan"), HealthFactorStatus::Fail | HealthFactorStatus::Warn) {
+        if matches!(
+            status_of("quick_scan"),
+            HealthFactorStatus::Fail | HealthFactorStatus::Warn
+        ) {
             recs.push(SmartRecommendation {
                 id: "quick_scan".to_string(),
                 title: "Run a Quick Scan".to_string(),
@@ -908,7 +935,10 @@ fn build_recommendations(
                 kind: "start_quick_scan".to_string(),
             });
         }
-        if matches!(status_of("full_scan"), HealthFactorStatus::Warn | HealthFactorStatus::Fail) {
+        if matches!(
+            status_of("full_scan"),
+            HealthFactorStatus::Warn | HealthFactorStatus::Fail
+        ) {
             recs.push(SmartRecommendation {
                 id: "full_scan".to_string(),
                 title: "Run a Full Scan when convenient".to_string(),
@@ -929,7 +959,8 @@ fn build_recommendations(
         recs.push(SmartRecommendation {
             id: "none".to_string(),
             title: "No action needed".to_string(),
-            detail: "All checked protection signals look healthy in Defender's current report.".to_string(),
+            detail: "All checked protection signals look healthy in Defender's current report."
+                .to_string(),
             kind: "none".to_string(),
         });
     }

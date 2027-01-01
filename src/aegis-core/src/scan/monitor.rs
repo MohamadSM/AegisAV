@@ -220,8 +220,9 @@ impl ScanMonitor {
                     line.clear();
                     match read_line_limited(&mut reader, &mut line, MAX_MONITOR_LINE_BYTES) {
                         Ok(ReadOutcome::Eof) => break,
-                        Ok(ReadOutcome::TooLong) => sink
-                            .on_monitor_line(MonitorLine::Ignored("oversized monitor line".to_string())),
+                        Ok(ReadOutcome::TooLong) => sink.on_monitor_line(MonitorLine::Ignored(
+                            "oversized monitor line".to_string(),
+                        )),
                         Ok(ReadOutcome::Line) => {
                             let text = String::from_utf8_lossy(&line);
                             sink.on_monitor_line(parse_monitor_line(&text));

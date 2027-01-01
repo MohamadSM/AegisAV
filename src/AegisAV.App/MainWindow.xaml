@@ -68,9 +68,19 @@
                         <FontIcon Glyph="&#xE7BA;" />
                     </NavigationViewItem.Icon>
                 </NavigationViewItem>
-                <NavigationViewItem Content="Application Recovery" IsEnabled="False" ToolTipService.ToolTip="Planned for a later phase">
+                <NavigationViewItem Content="Emergency Cleanup" Tag="emergency">
+                    <NavigationViewItem.Icon>
+                        <FontIcon Glyph="&#xE783;" />
+                    </NavigationViewItem.Icon>
+                </NavigationViewItem>
+                <NavigationViewItem Content="Application Recovery" Tag="recovery">
                     <NavigationViewItem.Icon>
                         <FontIcon Glyph="&#xE90F;" />
+                    </NavigationViewItem.Icon>
+                </NavigationViewItem>
+                <NavigationViewItem Content="Startup Isolation" Tag="startup">
+                    <NavigationViewItem.Icon>
+                        <FontIcon Glyph="&#xE7E8;" />
                     </NavigationViewItem.Icon>
                 </NavigationViewItem>
                 <NavigationViewItem Content="Action Center" Tag="actions">
@@ -78,7 +88,7 @@
                         <FontIcon Glyph="&#xE91C;" />
                     </NavigationViewItem.Icon>
                 </NavigationViewItem>
-                <NavigationViewItem Content="History" IsEnabled="False" ToolTipService.ToolTip="Planned for a later phase">
+                <NavigationViewItem Content="History &amp; Alerts" Tag="history">
                     <NavigationViewItem.Icon>
                         <FontIcon Glyph="&#xE81C;" />
                     </NavigationViewItem.Icon>
@@ -88,7 +98,7 @@
                         <FontIcon Glyph="&#xE895;" />
                     </NavigationViewItem.Icon>
                 </NavigationViewItem>
-                <NavigationViewItem Content="Reports" IsEnabled="False" ToolTipService.ToolTip="Planned for a later phase">
+                <NavigationViewItem Content="Reports" Tag="reports">
                     <NavigationViewItem.Icon>
                         <FontIcon Glyph="&#xE9F9;" />
                     </NavigationViewItem.Icon>

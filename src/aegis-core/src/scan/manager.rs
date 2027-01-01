@@ -33,7 +33,8 @@ pub const MAX_MONITOR_RESTARTS: u32 = 3;
 pub const DEFAULT_READY_TIMEOUT_MS: u64 = 8_000;
 const TICKER_INTERVAL_MS: u64 = 200;
 
-pub const INTERRUPTED_MESSAGE: &str = "System restarted before Defender reported the scan finished.";
+pub const INTERRUPTED_MESSAGE: &str =
+    "System restarted before Defender reported the scan finished.";
 
 pub struct ScanManagerConfig {
     pub launcher: Arc<dyn ElevatedLauncher>,
@@ -170,7 +171,9 @@ impl ScanManager {
     }
 
     fn lock(&self) -> MutexGuard<'_, Inner> {
-        self.inner.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+        self.inner
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
     }
 
     fn launcher_callback(self: &Arc<Self>) -> LauncherCallback {
@@ -235,7 +238,9 @@ impl ScanManager {
                 return Err(CoreError::shutting_down());
             }
             if inner.pending_action.is_some() {
-                return Err(CoreError::busy("Another scan operation is already in progress."));
+                return Err(CoreError::busy(
+                    "Another scan operation is already in progress.",
+                ));
             }
             if let Some(active) = &inner.active {
                 return Err(CoreError::scan_in_progress(describe_active(active)));
@@ -272,7 +277,9 @@ impl ScanManager {
             mark_dirty(&mut inner, now);
         }
 
-        self.config.launcher.launch(action, self.launcher_callback());
+        self.config
+            .launcher
+            .launch(action, self.launcher_callback());
         Ok(ScanAccepted { accepted: true })
     }
 
@@ -299,7 +306,9 @@ impl ScanManager {
                 return Err(CoreError::shutting_down());
             }
             if inner.pending_action.is_some() {
-                return Err(CoreError::busy("Another scan operation is already in progress."));
+                return Err(CoreError::busy(
+                    "Another scan operation is already in progress.",
+                ));
             }
             if !monitoring_ok(&inner) {
                 return Err(CoreError::monitoring_unavailable(
@@ -319,7 +328,10 @@ impl ScanManager {
                     "Cancellation was already requested for this scan.",
                 ));
             }
-            if !matches!(active.phase, ActiveScanPhase::Running | ActiveScanPhase::Paused) {
+            if !matches!(
+                active.phase,
+                ActiveScanPhase::Running | ActiveScanPhase::Paused
+            ) {
                 return Err(CoreError::scan_not_cancellable(
                     "The scan is still starting and cannot be cancelled yet.",
                 ));
@@ -439,7 +451,10 @@ impl ScanManager {
                 true
             }
             Err(message) => {
-                log::warn("scan_monitor_start_failed", &sanitize_message(&message, 200));
+                log::warn(
+                    "scan_monitor_start_failed",
+                    &sanitize_message(&message, 200),
+                );
                 inner.monitor.failures = inner.monitor.failures.saturating_add(1);
                 schedule_restart(&mut inner, now);
                 let text = format!(
@@ -507,7 +522,10 @@ impl ScanManager {
                     log::warn("scan_monitor_line_ignored", &sanitize_message(&reason, 160));
                 }
                 MonitorLine::ScriptError(message) => {
-                    log::warn("scan_monitor_script_error", &sanitize_message(&message, 200));
+                    log::warn(
+                        "scan_monitor_script_error",
+                        &sanitize_message(&message, 200),
+                    );
                     if !inner.monitor.ready {
                         let text = format!(
                             "Event-log query failed: {}",
@@ -700,7 +718,8 @@ impl ScanManager {
             inner.cancel_requested_ms = None;
             inner.cancel_timeout_notified = false;
             if code == 0 {
-                let message = "Defender did not report a started scan. No scan appears to be running.";
+                let message =
+                    "Defender did not report a started scan. No scan appears to be running.";
                 set_notice(
                     inner,
                     "startUnconfirmed",
@@ -724,7 +743,13 @@ impl ScanManager {
                 if let Some(record) = self.persist_record(&draft) {
                     inner.last_scan = Some(record);
                 }
-                set_notice(inner, "startFailed", NoticeSeverity::Error, message.clone(), now);
+                set_notice(
+                    inner,
+                    "startFailed",
+                    NoticeSeverity::Error,
+                    message.clone(),
+                    now,
+                );
                 finish_start_action(
                     inner,
                     self.config.action_log.as_deref(),
@@ -768,7 +793,9 @@ impl ScanManager {
         }
         let action_log = self.config.action_log.as_deref();
         match action {
-            HelperAction::Cancel => handle_cancel_launcher_event(&mut inner, action_log, event, now),
+            HelperAction::Cancel => {
+                handle_cancel_launcher_event(&mut inner, action_log, event, now)
+            }
             HelperAction::StartQuick | HelperAction::StartFull => {
                 handle_start_launcher_event(&mut inner, action_log, action, event, now)
             }
@@ -999,8 +1026,8 @@ impl ScanManager {
             } else {
                 active.scan_type
             };
-            let mut draft = ScanRecordDraft::new(scan_type, active.source, status)
-                .with_scan_id(scan_id);
+            let mut draft =
+                ScanRecordDraft::new(scan_type, active.source, status).with_scan_id(scan_id);
             draft.started_at_unix_ms = active.started_at_unix_ms.map(|v| v as i64);
             draft.ended_at_unix_ms = Some(event.time_unix_ms);
             draft.scan_time_seconds = if status == RecordStatus::Completed {
@@ -1058,8 +1085,8 @@ impl ScanManager {
             .as_ref()
             .map(|r| r.source)
             .unwrap_or(ScanSource::External);
-        let mut draft = ScanRecordDraft::new(event.scan_type(), source, status)
-            .with_scan_id(scan_id);
+        let mut draft =
+            ScanRecordDraft::new(event.scan_type(), source, status).with_scan_id(scan_id);
         draft.started_at_unix_ms = existing.as_ref().and_then(|r| r.started_at_unix_ms);
         draft.ended_at_unix_ms = Some(event.time_unix_ms);
         draft.scan_time_seconds = if status == RecordStatus::Completed {
@@ -1124,7 +1151,10 @@ impl ScanManager {
         draft.trigger = event.trigger.clone();
         draft.resources = event.resources.clone();
         if let Err(err) = store.upsert(&draft) {
-            log::warn("scan_history_write_failed", &sanitize_message(&err.to_string(), 200));
+            log::warn(
+                "scan_history_write_failed",
+                &sanitize_message(&err.to_string(), 200),
+            );
         }
     }
 
@@ -1135,12 +1165,18 @@ impl ScanManager {
                     Ok(Some(record)) => Some(record),
                     Ok(None) => Some(draft_to_record(draft, id)),
                     Err(err) => {
-                        log::warn("scan_history_read_failed", &sanitize_message(&err.to_string(), 200));
+                        log::warn(
+                            "scan_history_read_failed",
+                            &sanitize_message(&err.to_string(), 200),
+                        );
                         Some(draft_to_record(draft, id))
                     }
                 },
                 Err(err) => {
-                    log::warn("scan_history_write_failed", &sanitize_message(&err.to_string(), 200));
+                    log::warn(
+                        "scan_history_write_failed",
+                        &sanitize_message(&err.to_string(), 200),
+                    );
                     Some(draft_to_record(draft, 0))
                 }
             },
@@ -1273,7 +1309,13 @@ fn handle_start_launcher_event(
                 } else {
                     format!("Windows elevation failed. {detail}")
                 };
-                set_notice(inner, "elevationFailed", NoticeSeverity::Error, text.clone(), now);
+                set_notice(
+                    inner,
+                    "elevationFailed",
+                    NoticeSeverity::Error,
+                    text.clone(),
+                    now,
+                );
                 finish_start_action(
                     inner,
                     action_log,
@@ -1394,8 +1436,15 @@ fn handle_cancel_launcher_event(
                 inner.pending_action = None;
                 inner.helper = None;
                 let detail = sanitize_message(&message, 240);
-                let text = format!("Windows elevation failed. The scan was not cancelled. {detail}");
-                set_notice(inner, "elevationFailed", NoticeSeverity::Error, text.clone(), now);
+                let text =
+                    format!("Windows elevation failed. The scan was not cancelled. {detail}");
+                set_notice(
+                    inner,
+                    "elevationFailed",
+                    NoticeSeverity::Error,
+                    text.clone(),
+                    now,
+                );
                 finish_cancel_action(
                     inner,
                     action_log,
@@ -1444,7 +1493,13 @@ fn handle_cancel_launcher_event(
                     "Cancel failed: {}",
                     exit_code_message(HelperAction::Cancel, code)
                 );
-                set_notice(inner, "cancelFailed", NoticeSeverity::Error, message.clone(), now);
+                set_notice(
+                    inner,
+                    "cancelFailed",
+                    NoticeSeverity::Error,
+                    message.clone(),
+                    now,
+                );
                 finish_cancel_action(
                     inner,
                     action_log,
@@ -1508,13 +1563,18 @@ fn build_status(inner: &Inner) -> ScanStatus {
             monitoring_ok
                 && inner.pending_action.is_none()
                 && matches!(active.scan_type, ScanType::Quick | ScanType::Full)
-                && matches!(active.phase, ActiveScanPhase::Running | ActiveScanPhase::Paused)
+                && matches!(
+                    active.phase,
+                    ActiveScanPhase::Running | ActiveScanPhase::Paused
+                )
                 && !active.cancel_requested
         }
         None => false,
     };
-    let can_start =
-        monitoring_ok && inner.active.is_none() && inner.pending_action.is_none() && !inner.shutting_down;
+    let can_start = monitoring_ok
+        && inner.active.is_none()
+        && inner.pending_action.is_none()
+        && !inner.shutting_down;
     ScanStatus {
         active: inner.active.clone(),
         pending_action: inner.pending_action,

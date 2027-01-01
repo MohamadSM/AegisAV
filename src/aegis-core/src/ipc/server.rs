@@ -8,18 +8,26 @@ use std::time::{Duration, Instant};
 
 use crate::actions::ActionLog;
 use crate::defender::{DefenderCoordinator, DefenderService};
+use crate::diagnostics;
+use crate::emergency::EmergencyService;
 use crate::error::{CoreError, ErrorCode};
-use crate::smart::SmartService;
 use crate::ipc::protocol::{self, Request, MAX_INBOUND_LINE_BYTES};
 use crate::log;
+use crate::notifications;
+use crate::recovery::{RecoveryService, RegistryAppsProvider};
+use crate::reports;
 use crate::scan::elevation::ShellElevatedLauncher;
 use crate::scan::manager::{ScanManager, ScanManagerConfig, DEFAULT_READY_TIMEOUT_MS};
 use crate::scan::monitor::SystemMonitorDriver;
 use crate::scan::types::ScanType;
 use crate::settings::{SettingsStore, ThemePreference, UiSettings};
+use crate::smart::SmartService;
+use crate::startup::{self, StartupService, WindowsStartupBackend};
 use crate::storage::ScanHistoryStore;
 use crate::system::{self, PROTOCOL_VERSION};
-use crate::threats::{CimThreatFetcher, ThreatService, MAX_THREATS_PAGE_LIMIT, MAX_THREATS_PAGE_OFFSET};
+use crate::threats::{
+    CimThreatFetcher, ThreatService, MAX_THREATS_PAGE_LIMIT, MAX_THREATS_PAGE_OFFSET,
+};
 
 type SharedWriter = Arc<Mutex<BufWriter<io::Stdout>>>;
 
@@ -90,10 +98,38 @@ pub fn run_stdio(shutdown: Arc<AtomicBool>) -> i32 {
         on_update_status: {
             let writer = Arc::clone(&writer);
             Arc::new(move |status| {
-                write_value(&writer, &protocol::event_message("smart.update_status", &status));
+                write_value(
+                    &writer,
+                    &protocol::event_message("smart.update_status", &status),
+                );
             })
         },
     });
+    let emergency_service = EmergencyService::new(
+        history.clone(),
+        Arc::clone(&threat_service),
+        {
+            let defender = Arc::clone(&defender_service);
+            let shutdown = Arc::clone(&shutdown);
+            Arc::new(move |force| defender.get_overview(force, &shutdown))
+        },
+        Arc::clone(&shutdown),
+        Arc::new(system::now_unix_ms),
+    );
+    let startup_service = StartupService::new(
+        history.clone(),
+        Arc::new(WindowsStartupBackend),
+        Arc::clone(&action_log),
+        startup::default_backup_dir(),
+        Arc::new(system::now_unix_ms),
+    );
+    let recovery_service = RecoveryService::new(
+        history.clone(),
+        Arc::clone(&threat_service),
+        Arc::new(RegistryAppsProvider),
+        Arc::clone(&shutdown),
+        Arc::new(system::now_unix_ms),
+    );
 
     log::info(
         "started",
@@ -103,7 +139,10 @@ pub fn run_stdio(shutdown: Arc<AtomicBool>) -> i32 {
         "protocolVersion": PROTOCOL_VERSION,
         "coreVersion": env!("CARGO_PKG_VERSION"),
     });
-    write_value(&writer, &protocol::event_message("core.ready", &ready_payload));
+    write_value(
+        &writer,
+        &protocol::event_message("core.ready", &ready_payload),
+    );
 
     let stdin = io::stdin();
     let mut reader = BufReader::new(stdin.lock());
@@ -149,6 +188,10 @@ pub fn run_stdio(shutdown: Arc<AtomicBool>) -> i32 {
                             &threat_service,
                             &action_log,
                             &smart_service,
+                            &emergency_service,
+                            &startup_service,
+                            &recovery_service,
+                            &history,
                             &shutdown,
                             started,
                             &mut workers,
@@ -178,6 +221,7 @@ pub fn run_stdio(shutdown: Arc<AtomicBool>) -> i32 {
     exit_code
 }
 
+#[allow(clippy::too_many_arguments)]
 fn handle_request(
     request: Request,
     writer: &SharedWriter,
@@ -188,6 +232,10 @@ fn handle_request(
     threat_service: &Arc<ThreatService>,
     action_log: &Arc<ActionLog>,
     smart_service: &Arc<SmartService>,
+    emergency_service: &Arc<EmergencyService>,
+    startup_service: &Arc<StartupService>,
+    recovery_service: &Arc<RecoveryService>,
+    history: &Option<Arc<ScanHistoryStore>>,
     shutdown: &Arc<AtomicBool>,
     started: Instant,
     workers: &mut Vec<JoinHandle<()>>,
@@ -211,8 +259,7 @@ fn handle_request(
             }
         },
         "settings.get" => {
-            let result =
-                protocol::ensure_empty_params(&request.params).map(|_| settings.load());
+            let result = protocol::ensure_empty_params(&request.params).map(|_| settings.load());
             respond(writer, request.id, result);
             false
         }
@@ -259,8 +306,8 @@ fn handle_request(
             false
         }
         "scan.get_status" => {
-            let result = protocol::ensure_empty_params(&request.params)
-                .map(|_| scan_manager.get_status());
+            let result =
+                protocol::ensure_empty_params(&request.params).map(|_| scan_manager.get_status());
             respond(writer, request.id, result);
             false
         }
@@ -283,8 +330,8 @@ fn handle_request(
             false
         }
         "threats.get_overview" => {
-            let result = protocol::ensure_empty_params(&request.params)
-                .map(|_| threat_service.overview());
+            let result =
+                protocol::ensure_empty_params(&request.params).map(|_| threat_service.overview());
             respond(writer, request.id, result);
             false
         }
@@ -295,24 +342,28 @@ fn handle_request(
             false
         }
         "threats.list" => {
-            let result = parse_threats_list_params(&request.params)
-                .and_then(|(limit, offset, only_active)| {
+            let result = parse_threats_list_params(&request.params).and_then(
+                |(limit, offset, only_active)| {
                     threat_service.list_threats(limit, offset, only_active)
-                });
+                },
+            );
             respond(writer, request.id, result);
             false
         }
         "threats.list_detections" => {
-            let result = parse_threat_detections_params(&request.params)
-                .and_then(|(limit, offset, threat_id)| {
+            let result = parse_threat_detections_params(&request.params).and_then(
+                |(limit, offset, threat_id)| {
                     threat_service.list_detections(limit, offset, threat_id)
-                });
+                },
+            );
             respond(writer, request.id, result);
             false
         }
         "actions.list" => {
             let result = parse_actions_list_params(&request.params).and_then(
-                |(limit, offset, action_type)| action_log.list(limit, offset, action_type.as_deref()),
+                |(limit, offset, action_type)| {
+                    action_log.list(limit, offset, action_type.as_deref())
+                },
             );
             respond(writer, request.id, result);
             false
@@ -342,6 +393,105 @@ fn handle_request(
             let result = parse_scan_cancel_params(&request.params)
                 .and_then(|_| smart_service.request_update());
             respond(writer, request.id, result);
+            false
+        }
+        "emergency.get_status" => {
+            if let Err(err) = protocol::ensure_empty_params(&request.params) {
+                write_value(writer, &protocol::error_response(Some(request.id), &err));
+                return false;
+            }
+            let service = Arc::clone(emergency_service);
+            let writer = Arc::clone(writer);
+            let id = request.id;
+            let handle = thread::spawn(move || {
+                let status = service.get_status();
+                write_value(&writer, &protocol::ok_response(id, &status));
+            });
+            workers.push(handle);
+            false
+        }
+        "startup.list" => {
+            let result =
+                protocol::ensure_empty_params(&request.params).and_then(|_| startup_service.list());
+            respond(writer, request.id, result);
+            false
+        }
+        "startup.disable" => {
+            let result = parse_startup_mutation_params(&request.params)
+                .and_then(|id| startup_service.disable(&id));
+            respond(writer, request.id, result);
+            false
+        }
+        "startup.restore" => {
+            let result = parse_startup_mutation_params(&request.params)
+                .and_then(|id| startup_service.restore(&id));
+            respond(writer, request.id, result);
+            false
+        }
+        "recovery.get_overview" => {
+            if let Err(err) = protocol::ensure_empty_params(&request.params) {
+                write_value(writer, &protocol::error_response(Some(request.id), &err));
+                return false;
+            }
+            let service = Arc::clone(recovery_service);
+            let writer = Arc::clone(writer);
+            let id = request.id;
+            let handle = thread::spawn(move || {
+                let overview = service.get_overview();
+                write_value(&writer, &protocol::ok_response(id, &overview));
+            });
+            workers.push(handle);
+            false
+        }
+        "notifications.get_feed" => {
+            let result =
+                parse_feed_params(&request.params).and_then(|(limit, offset)| match history {
+                    Some(store) => notifications::build_feed(store, limit, offset),
+                    None => Err(CoreError::storage_unavailable(
+                        "Notification history storage is not available.",
+                    )),
+                });
+            respond(writer, request.id, result);
+            false
+        }
+        "system.get_diagnostics" => {
+            let result = protocol::ensure_empty_params(&request.params)
+                .map(|_| diagnostics::collect(history.as_ref(), threat_service, started));
+            respond(writer, request.id, result);
+            false
+        }
+        "reports.generate" => {
+            let format = match parse_report_params(&request.params) {
+                Ok(format) => format,
+                Err(err) => {
+                    write_value(writer, &protocol::error_response(Some(request.id), &err));
+                    return false;
+                }
+            };
+            let smart = Arc::clone(smart_service);
+            let threats = Arc::clone(threat_service);
+            let store = history.clone();
+            let writer = Arc::clone(writer);
+            let id = request.id;
+            let handle = thread::spawn(move || {
+                let health = smart.get_health();
+                let diag = diagnostics::collect(store.as_ref(), &threats, started);
+                let scans = store
+                    .as_ref()
+                    .and_then(|s| s.list_history(10, None).ok())
+                    .map(|(items, _)| items)
+                    .unwrap_or_default();
+                let actions = store
+                    .as_ref()
+                    .and_then(|s| s.list_actions(10, 0, None).ok())
+                    .map(|(items, _)| items)
+                    .unwrap_or_default();
+                match reports::generate(&format, &health, &diag, &scans, &actions) {
+                    Ok(document) => write_value(&writer, &protocol::ok_response(id, &document)),
+                    Err(err) => write_value(&writer, &protocol::error_response(Some(id), &err)),
+                }
+            });
+            workers.push(handle);
             false
         }
         other => {
@@ -407,7 +557,9 @@ fn parse_scan_start_params(params: &Value) -> Result<ScanType, CoreError> {
     };
     for key in obj.keys() {
         if key != "scanType" && key != "consent" {
-            return Err(CoreError::invalid_params(format!("Unknown parameter: {key}")));
+            return Err(CoreError::invalid_params(format!(
+                "Unknown parameter: {key}"
+            )));
         }
     }
     let scan_type = match obj.get("scanType") {
@@ -422,7 +574,9 @@ fn parse_scan_start_params(params: &Value) -> Result<ScanType, CoreError> {
             return Err(CoreError::invalid_params("'scanType' must be a string."));
         }
         None => {
-            return Err(CoreError::invalid_params("Missing required field: scanType."));
+            return Err(CoreError::invalid_params(
+                "Missing required field: scanType.",
+            ));
         }
     };
     match obj.get("consent") {
@@ -438,7 +592,9 @@ fn parse_scan_start_params(params: &Value) -> Result<ScanType, CoreError> {
             ));
         }
         None => {
-            return Err(CoreError::invalid_params("Missing required field: consent."));
+            return Err(CoreError::invalid_params(
+                "Missing required field: consent.",
+            ));
         }
     }
     Ok(scan_type)
@@ -452,7 +608,9 @@ fn parse_scan_cancel_params(params: &Value) -> Result<(), CoreError> {
     };
     for key in obj.keys() {
         if key != "consent" {
-            return Err(CoreError::invalid_params(format!("Unknown parameter: {key}")));
+            return Err(CoreError::invalid_params(format!(
+                "Unknown parameter: {key}"
+            )));
         }
     }
     match obj.get("consent") {
@@ -463,7 +621,9 @@ fn parse_scan_cancel_params(params: &Value) -> Result<(), CoreError> {
         Some(_) => Err(CoreError::invalid_params(
             "'consent' must be the boolean true.",
         )),
-        None => Err(CoreError::invalid_params("Missing required field: consent.")),
+        None => Err(CoreError::invalid_params(
+            "Missing required field: consent.",
+        )),
     }
 }
 
@@ -473,7 +633,9 @@ fn parse_scan_history_params(params: &Value) -> Result<(Option<usize>, Option<i6
         Value::Object(map) => {
             for key in map.keys() {
                 if key != "limit" && key != "beforeId" {
-                    return Err(CoreError::invalid_params(format!("Unknown parameter: {key}")));
+                    return Err(CoreError::invalid_params(format!(
+                        "Unknown parameter: {key}"
+                    )));
                 }
             }
             let limit = match map.get("limit") {
@@ -484,7 +646,7 @@ fn parse_scan_history_params(params: &Value) -> Result<(Option<usize>, Option<i6
                             "'limit' must be an integer between 1 and 100.",
                         ));
                     };
-                    if value == 0 || value > 100 {
+                    if !(1..=100).contains(&value) {
                         return Err(CoreError::invalid_params(
                             "'limit' must be an integer between 1 and 100.",
                         ));
@@ -555,7 +717,7 @@ fn parse_page_offset(value: Option<&Value>) -> Result<Option<i64>, CoreError> {
                     "'offset' must be an integer between 0 and {MAX_THREATS_PAGE_OFFSET}."
                 )));
             };
-            if parsed < 0 || parsed > MAX_THREATS_PAGE_OFFSET {
+            if !(0..=MAX_THREATS_PAGE_OFFSET).contains(&parsed) {
                 return Err(CoreError::invalid_params(format!(
                     "'offset' must be an integer between 0 and {MAX_THREATS_PAGE_OFFSET}."
                 )));
@@ -568,13 +730,17 @@ fn parse_page_offset(value: Option<&Value>) -> Result<Option<i64>, CoreError> {
     }
 }
 
-fn parse_threats_list_params(params: &Value) -> Result<(Option<usize>, Option<i64>, bool), CoreError> {
+fn parse_threats_list_params(
+    params: &Value,
+) -> Result<(Option<usize>, Option<i64>, bool), CoreError> {
     match params {
         Value::Null => Ok((None, None, false)),
         Value::Object(map) => {
             for key in map.keys() {
                 if key != "limit" && key != "offset" && key != "onlyActive" {
-                    return Err(CoreError::invalid_params(format!("Unknown parameter: {key}")));
+                    return Err(CoreError::invalid_params(format!(
+                        "Unknown parameter: {key}"
+                    )));
                 }
             }
             let limit = parse_page_limit(map.get("limit"))?;
@@ -592,15 +758,18 @@ fn parse_threats_list_params(params: &Value) -> Result<(Option<usize>, Option<i6
     }
 }
 
-fn parse_threat_detections_params(
-    params: &Value,
-) -> Result<(Option<usize>, Option<i64>, Option<i64>), CoreError> {
+type ThreatDetectionsParams = (Option<usize>, Option<i64>, Option<i64>);
+type ActionsListParams = (Option<usize>, Option<i64>, Option<String>);
+
+fn parse_threat_detections_params(params: &Value) -> Result<ThreatDetectionsParams, CoreError> {
     match params {
         Value::Null => Ok((None, None, None)),
         Value::Object(map) => {
             for key in map.keys() {
                 if key != "limit" && key != "offset" && key != "threatId" {
-                    return Err(CoreError::invalid_params(format!("Unknown parameter: {key}")));
+                    return Err(CoreError::invalid_params(format!(
+                        "Unknown parameter: {key}"
+                    )));
                 }
             }
             let limit = parse_page_limit(map.get("limit"))?;
@@ -632,15 +801,15 @@ fn parse_threat_detections_params(
     }
 }
 
-fn parse_actions_list_params(
-    params: &Value,
-) -> Result<(Option<usize>, Option<i64>, Option<String>), CoreError> {
+fn parse_actions_list_params(params: &Value) -> Result<ActionsListParams, CoreError> {
     match params {
         Value::Null => Ok((None, None, None)),
         Value::Object(map) => {
             for key in map.keys() {
                 if key != "limit" && key != "offset" && key != "type" {
-                    return Err(CoreError::invalid_params(format!("Unknown parameter: {key}")));
+                    return Err(CoreError::invalid_params(format!(
+                        "Unknown parameter: {key}"
+                    )));
                 }
             }
             let limit = match map.get("limit") {
@@ -651,7 +820,7 @@ fn parse_actions_list_params(
                             "'limit' must be an integer between 1 and 100.",
                         ));
                     };
-                    if value == 0 || value > 100 {
+                    if !(1..=100).contains(&value) {
                         return Err(CoreError::invalid_params(
                             "'limit' must be an integer between 1 and 100.",
                         ));
@@ -672,7 +841,7 @@ fn parse_actions_list_params(
                             "'offset' must be an integer between 0 and 1000000.",
                         ));
                     };
-                    if value < 0 || value > 1_000_000 {
+                    if !(0..=1_000_000).contains(&value) {
                         return Err(CoreError::invalid_params(
                             "'offset' must be an integer between 0 and 1000000.",
                         ));
@@ -695,6 +864,131 @@ fn parse_actions_list_params(
             Ok((limit, offset, action_type))
         }
         _ => Err(CoreError::invalid_params("Parameters must be an object.")),
+    }
+}
+
+fn parse_startup_mutation_params(params: &Value) -> Result<String, CoreError> {
+    let Some(obj) = params.as_object() else {
+        return Err(CoreError::invalid_params(
+            "Parameters must be an object with 'id' and 'consent'.",
+        ));
+    };
+    for key in obj.keys() {
+        if key != "id" && key != "consent" {
+            return Err(CoreError::invalid_params(format!(
+                "Unknown parameter: {key}"
+            )));
+        }
+    }
+    match obj.get("consent") {
+        Some(Value::Bool(true)) => {}
+        Some(Value::Bool(false)) => {
+            return Err(CoreError::invalid_params(
+                "Explicit consent is required: 'consent' must be true.",
+            ));
+        }
+        Some(_) => {
+            return Err(CoreError::invalid_params(
+                "'consent' must be the boolean true.",
+            ));
+        }
+        None => {
+            return Err(CoreError::invalid_params(
+                "Missing required field: consent.",
+            ));
+        }
+    }
+    match obj.get("id") {
+        Some(Value::String(value)) if !value.trim().is_empty() && value.len() <= 512 => {
+            Ok(value.clone())
+        }
+        Some(Value::String(_)) => Err(CoreError::invalid_params(
+            "'id' must be a non-empty string of at most 512 bytes.",
+        )),
+        Some(_) => Err(CoreError::invalid_params("'id' must be a string.")),
+        None => Err(CoreError::invalid_params("Missing required field: id.")),
+    }
+}
+
+fn parse_feed_params(params: &Value) -> Result<(Option<usize>, Option<i64>), CoreError> {
+    match params {
+        Value::Null => Ok((None, None)),
+        Value::Object(map) => {
+            for key in map.keys() {
+                if key != "limit" && key != "offset" {
+                    return Err(CoreError::invalid_params(format!(
+                        "Unknown parameter: {key}"
+                    )));
+                }
+            }
+            let limit = match map.get("limit") {
+                None => None,
+                Some(Value::Number(number)) => {
+                    let Some(value) = number.as_u64() else {
+                        return Err(CoreError::invalid_params(
+                            "'limit' must be an integer between 1 and 100.",
+                        ));
+                    };
+                    if !(1..=100).contains(&value) {
+                        return Err(CoreError::invalid_params(
+                            "'limit' must be an integer between 1 and 100.",
+                        ));
+                    }
+                    Some(value as usize)
+                }
+                Some(_) => {
+                    return Err(CoreError::invalid_params(
+                        "'limit' must be an integer between 1 and 100.",
+                    ));
+                }
+            };
+            let offset = match map.get("offset") {
+                None => None,
+                Some(Value::Number(number)) => {
+                    let Some(value) = number.as_i64() else {
+                        return Err(CoreError::invalid_params(
+                            "'offset' must be an integer between 0 and 1000000.",
+                        ));
+                    };
+                    if !(0..=1_000_000).contains(&value) {
+                        return Err(CoreError::invalid_params(
+                            "'offset' must be an integer between 0 and 1000000.",
+                        ));
+                    }
+                    Some(value)
+                }
+                Some(_) => {
+                    return Err(CoreError::invalid_params(
+                        "'offset' must be an integer between 0 and 1000000.",
+                    ));
+                }
+            };
+            Ok((limit, offset))
+        }
+        _ => Err(CoreError::invalid_params("Parameters must be an object.")),
+    }
+}
+
+fn parse_report_params(params: &Value) -> Result<String, CoreError> {
+    let Some(obj) = params.as_object() else {
+        return Err(CoreError::invalid_params(
+            "Parameters must be an object with 'format'.",
+        ));
+    };
+    for key in obj.keys() {
+        if key != "format" {
+            return Err(CoreError::invalid_params(format!(
+                "Unknown parameter: {key}"
+            )));
+        }
+    }
+    match obj.get("format").and_then(Value::as_str) {
+        Some("markdown") => Ok("markdown".to_string()),
+        Some("json") => Ok("json".to_string()),
+        Some(_) => Err(CoreError::invalid_params(
+            "'format' must be 'markdown' or 'json'.",
+        )),
+        None => Err(CoreError::invalid_params("Missing required field: format.")),
     }
 }
 
@@ -782,10 +1076,10 @@ mod tests {
 
     #[test]
     fn overview_params_default_to_no_force_refresh() {
-        assert_eq!(parse_overview_params(&Value::Null).unwrap(), false);
-        assert_eq!(parse_overview_params(&json!({})).unwrap(), false);
-        assert_eq!(parse_overview_params(&json!({"forceRefresh": true})).unwrap(), true);
-        assert_eq!(parse_overview_params(&json!({"forceRefresh": false})).unwrap(), false);
+        assert!(!parse_overview_params(&Value::Null).unwrap());
+        assert!(!parse_overview_params(&json!({})).unwrap());
+        assert!(parse_overview_params(&json!({"forceRefresh": true})).unwrap());
+        assert!(!parse_overview_params(&json!({"forceRefresh": false})).unwrap());
     }
 
     #[test]
@@ -844,10 +1138,72 @@ mod tests {
     }
 
     #[test]
-    fn actions_list_params_are_strictly_validated() {
-        assert_eq!(parse_actions_list_params(&Value::Null).unwrap(), (None, None, None));
+    fn startup_recovery_and_report_params_are_strictly_validated() {
         assert_eq!(
-            parse_actions_list_params(&json!({"limit": 10, "offset": 5, "type": "scan.start"})).unwrap(),
+            parse_startup_mutation_params(&json!({"id": "hkcu-run:App", "consent": true})).unwrap(),
+            "hkcu-run:App"
+        );
+        for bad in [
+            json!({"id": "hkcu-run:App"}),
+            json!({"id": "hkcu-run:App", "consent": false}),
+            json!({"id": "hkcu-run:App", "consent": "true"}),
+            json!({"id": "", "consent": true}),
+            json!({"id": 5, "consent": true}),
+            json!({"consent": true}),
+            json!({"id": "x", "consent": true, "extra": 1}),
+            json!(null),
+        ] {
+            let err = parse_startup_mutation_params(&bad).unwrap_err();
+            assert_eq!(err.code, ErrorCode::InvalidParams, "input: {bad}");
+        }
+        assert_eq!(parse_feed_params(&Value::Null).unwrap(), (None, None));
+        assert_eq!(
+            parse_feed_params(&json!({"limit": 100, "offset": 0})).unwrap(),
+            (Some(100), Some(0))
+        );
+        for bad in [
+            json!({"limit": 0}),
+            json!({"limit": 101}),
+            json!({"offset": -1}),
+            json!({"offset": 1_000_001}),
+            json!({"unknown": 1}),
+        ] {
+            assert_eq!(
+                parse_feed_params(&bad).unwrap_err().code,
+                ErrorCode::InvalidParams
+            );
+        }
+        assert_eq!(
+            parse_report_params(&json!({"format": "markdown"})).unwrap(),
+            "markdown"
+        );
+        assert_eq!(
+            parse_report_params(&json!({"format": "json"})).unwrap(),
+            "json"
+        );
+        for bad in [
+            json!({}),
+            json!({"format": "html"}),
+            json!({"format": 1}),
+            json!({"format": "json", "extra": true}),
+            json!(null),
+        ] {
+            assert_eq!(
+                parse_report_params(&bad).unwrap_err().code,
+                ErrorCode::InvalidParams
+            );
+        }
+    }
+
+    #[test]
+    fn actions_list_params_are_strictly_validated() {
+        assert_eq!(
+            parse_actions_list_params(&Value::Null).unwrap(),
+            (None, None, None)
+        );
+        assert_eq!(
+            parse_actions_list_params(&json!({"limit": 10, "offset": 5, "type": "scan.start"}))
+                .unwrap(),
             (Some(10), Some(5), Some("scan.start".to_string()))
         );
         for bad in [
@@ -867,10 +1223,17 @@ mod tests {
 
     #[test]
     fn threats_list_params_are_strictly_validated() {
-        assert_eq!(parse_threats_list_params(&Value::Null).unwrap(), (None, None, false));
-        assert_eq!(parse_threats_list_params(&json!({})).unwrap(), (None, None, false));
         assert_eq!(
-            parse_threats_list_params(&json!({"limit": 200, "offset": 0, "onlyActive": true})).unwrap(),
+            parse_threats_list_params(&Value::Null).unwrap(),
+            (None, None, false)
+        );
+        assert_eq!(
+            parse_threats_list_params(&json!({})).unwrap(),
+            (None, None, false)
+        );
+        assert_eq!(
+            parse_threats_list_params(&json!({"limit": 200, "offset": 0, "onlyActive": true}))
+                .unwrap(),
             (Some(200), Some(0), true)
         );
         assert_eq!(
@@ -901,7 +1264,8 @@ mod tests {
             (None, None, None)
         );
         assert_eq!(
-            parse_threat_detections_params(&json!({"limit": 10, "offset": 20, "threatId": 335323})).unwrap(),
+            parse_threat_detections_params(&json!({"limit": 10, "offset": 20, "threatId": 335323}))
+                .unwrap(),
             (Some(10), Some(20), Some(335323))
         );
         for bad in [
@@ -922,7 +1286,10 @@ mod tests {
 
     #[test]
     fn scan_history_params_are_strictly_validated() {
-        assert_eq!(parse_scan_history_params(&Value::Null).unwrap(), (None, None));
+        assert_eq!(
+            parse_scan_history_params(&Value::Null).unwrap(),
+            (None, None)
+        );
         assert_eq!(parse_scan_history_params(&json!({})).unwrap(), (None, None));
         assert_eq!(
             parse_scan_history_params(&json!({"limit": 20})).unwrap(),

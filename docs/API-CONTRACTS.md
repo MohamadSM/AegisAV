@@ -1,6 +1,6 @@
 # IPC API Contracts
 
-Protocol version: **5** (Phase 7). Version 1 had `defender.get_status`; it was replaced by `defender.get_overview` in version 2. Version 3 added the scan control/history methods plus the `scan.status` event. Version 4 added the cached threat snapshot methods (`threats.*`) plus the `threats.status` event. Version 5 adds the Action Log (`actions.list`), Smart Protection assessment/update methods (`smart.*`) and the `smart.update_status` event (no existing method changed).
+Protocol version: **7** (AegisAV 1.0.0-rc.1). Version 1 had `defender.get_status`; it was replaced by `defender.get_overview` in version 2. Version 3 added the scan control/history methods plus the `scan.status` event. Version 4 added the cached threat snapshot methods (`threats.*`) plus the `threats.status` event. Version 5 added the Action Log (`actions.list`), Smart Protection assessment/update methods (`smart.*`) and the `smart.update_status` event. Versions 6–7 add the Emergency Cleanup, Startup Isolation, Application Recovery, Notification feed, Diagnostics and Reports methods (`emergency.get_status`, `startup.list`, `startup.disable`, `startup.restore`, `recovery.get_overview`, `notifications.get_feed`, `system.get_diagnostics`, `reports.generate`) and the `not_supported` / `conflict` error codes. No existing method changed shape.
 
 ## Transport
 
@@ -33,7 +33,7 @@ Error response:
 Event (Core → UI):
 
 ```json
-{ "type": "event", "event": "core.ready", "payload": { "protocolVersion": 5, "coreVersion": "0.7.0" } }
+{ "type": "event", "event": "core.ready", "payload": { "protocolVersion": 7, "coreVersion": "1.0.0-rc.1" } }
 ```
 
 `id` is a non-negative integer assigned by the UI. Error `id` is `null` when the request id could not be determined.
@@ -55,7 +55,9 @@ Event (Core → UI):
 | `no_active_scan` | `scan.cancel` with no active scan | no |
 | `scan_not_cancellable` | Active scan type is not Quick/Full, is still starting, or cancellation was already requested | no |
 | `monitoring_unavailable` | Defender event-log monitor is not ready/healthy; scan state cannot be verified | yes |
-| `storage_unavailable` | Scan history database failed to open/read/write | yes |
+| `storage_unavailable` | Local SQLite database (history, threats, actions, startup backups) failed to open/read/write | yes |
+| `not_supported` | Operation is not supported for this target (e.g. disabling a machine-scope startup entry, or an unknown startup id) | no |
+| `conflict` | Operation conflicts with the current state (e.g. restoring a startup entry whose original target already exists or whose backup is missing) | no |
 
 Client-side-only codes (never sent by Core): `core_disconnected`, `request_cancelled`.
 
@@ -67,7 +69,7 @@ Client-side-only codes (never sent by Core): `core_disconnected`, `request_cance
 - Result: `CoreHealth`
 
 ```json
-{ "coreVersion": "0.7.0", "protocolVersion": 5, "pid": 1234, "uptimeMs": 5000 }
+{ "coreVersion": "1.0.0-rc.1", "protocolVersion": 7, "pid": 1234, "uptimeMs": 5000 }
 ```
 
 ### `system.shutdown`
@@ -344,7 +346,7 @@ Field notes:
 }
 ```
 
-- `status`: `pending` | `succeeded` | `failed` | `declined`. Known `actionType` values: `scan.start`, `scan.cancel`, `update.signatures` (future: `startup.disable`, `startup.restore`, `app.repair`).
+- `status`: `pending` | `succeeded` | `failed` | `declined`. Known `actionType` values: `scan.start`, `scan.cancel`, `update.signatures`, `startup.disable`, `startup.restore`. Guided-only steps such as application repair are never executed, so no `app.repair` action is ever recorded.
 - Rows are created when a consented operation is accepted, and completed when its real outcome is known (UAC declined, launch failure, helper exit, verification result). Rows left `pending` after a crash are shown as pending; nothing is silently rewritten.
 
 ### `smart.get_health`
@@ -405,12 +407,219 @@ Field notes:
 - Errors: `invalid_params`, `busy` (update already in progress), `shutting_down`. UAC decline and helper/verification failures are reported in the status and recorded as `update.signatures` actions (`declined`/`failed`/`succeeded`, with `elevation_cancelled`, `elevation_failed`, `helper_exit_N`, or verification text).
 - Core never calls this on its own; the UI confirmation dialog precedes the request.
 
+### `emergency.get_status`
+
+- Params: `{}` or omitted. Runs on a worker thread; read-only assessment built from the Defender overview (5 s cache + a fresh read if needed), the cached threat snapshot and the smart health rules. Never elevates and never performs cleanup.
+- Result: `EmergencyStatus`:
+
+```json
+{
+  "generatedAtUnixMs": 1798763538000,
+  "level": "elevated",
+  "title": "Protection needs attention",
+  "summary": "Defender reports warnings that should be reviewed (such as unsuccessful remediation actions, outdated signatures, or overdue scans). No automatic remediation is attempted.",
+  "overviewAvailable": true,
+  "overviewError": null,
+  "threatsSnapshotLoaded": true,
+  "activeThreats": 0,
+  "executedThreats": 10,
+  "failedDetections": 841,
+  "threatsTotal": 61,
+  "detectionsTotal": 2479,
+  "signals": [
+    { "id": "protection", "title": "Protection", "status": "ok", "detail": "Real-time protection is on." },
+    { "id": "active_threats", "title": "Active threats", "status": "ok", "detail": "No active threats are reported." },
+    { "id": "signatures", "title": "Security intelligence", "status": "ok", "detail": "Security intelligence is current." },
+    { "id": "scans", "title": "Scan recency", "status": "warning", "detail": "..." },
+    { "id": "tamper", "title": "Tamper protection", "status": "ok", "detail": "..." }
+  ],
+  "unresolvedThreats": [],
+  "unresolvedThreatsTotal": 0,
+  "steps": [
+    { "order": 1, "title": "Review detections whose action did not succeed", "detail": "...", "actionKind": "open_threat_center" }
+  ],
+  "highVolume": true,
+  "highVolumeNote": "Large Defender history (61 threats, 2479 detections): AegisAV queries it only through a bounded background refresh and serves paginated views from the local SQLite cache; the full list is never loaded into the UI at once."
+}
+```
+
+- `level`: `normal` | `watch` | `elevated` | `critical`. Deterministic rule: any signal `critical` → `critical`; else any `warning` → `elevated`; else any `unknown` → `watch`; else `normal`. Signal `status`: `ok` | `warning` | `critical` | `unknown`.
+- `signals` ids: `protection`, `active_threats`, `signatures`, `scans`, `tamper`.
+- `unresolvedThreats`: up to 50 unresolved threats (active in Defender or detections with `ActionSuccess == false`), same shape as in `smart.get_health`.
+- `steps`: ordered guidance only (1..n). `actionKind` is a UI hint: `open_windows_security` | `open_threat_center` | `update_signatures` | `start_quick_scan` | `start_full_scan` | `none`. AegisAV never removes, quarantines, edits settings, or runs cleanup commands automatically.
+
+### `startup.list`
+
+- Params: `{}` or omitted. Read-only inventory of startup entries from the registry Run keys and the user/all-users Startup folders. Never elevates.
+- Result: `StartupInventory`:
+
+```json
+{
+  "generatedAtUnixMs": 1798763720000,
+  "entries": [
+    {
+      "id": "hkcu-run:ExampleApp",
+      "name": "ExampleApp",
+      "command": "\"C:\\Program Files\\Example\\app.exe\" --autostart",
+      "location": "hkcu_run",
+      "scope": "user",
+      "state": "active",
+      "canDisable": true,
+      "canRestore": false
+    }
+  ],
+  "isolatedCount": 0,
+  "limitationsNote": "Machine-level entries (HKLM Run and the all-users Startup folder) are listed read-only; user-level entries (HKCU Run and your Startup folder) can be isolated and restored exactly from a local backup with explicit confirmation; no elevation is needed."
+}
+```
+
+- Entry `id` prefixes: `hkcu-run:<name>` (HKCU Run, user), `hklm-run:<name>` (HKLM Run 64-bit view, machine), `hklm32-run:<name>` (HKLM Run 32-bit view, machine), `user-startup:<filename>` (user Startup folder), `machine-startup:<filename>` (all-users Startup folder).
+- `location`: `hkcu_run` | `hklm_run` | `hklm_run_32` | `user_startup_folder` | `machine_startup_folder`.
+- `scope`: `user` | `machine`. `state`: `active` | `isolated`. `canDisable`: user-scope active entries only. `canRestore`: isolated entries only.
+- Isolated entries are restored from active rows in the `startup_isolations` table (SQLite schema v4); backups live in `<data_dir>/startup-backup/`.
+
+### `startup.disable`
+
+- Params: `{ "id": "<entry id>", "consent": true }` — both required; `consent` must be the literal boolean `true`; unknown keys rejected with `invalid_params`.
+- Result: updated `StartupInventory` (the isolated entry now appears with `state: "isolated"`, `canDisable: false`, `canRestore: true`).
+- Behavior (user scope only, no elevation): HKCU Run values are read (value + registry kind) and deleted from the registry, then recorded in `startup_isolations`; Startup folder files are moved into a backup directory under `<data_dir>/startup-backup/`. Every change is recorded as a `startup.disable` action (`pending` → `succeeded`/`failed`). If the SQLite record cannot be written after a registry delete, the original value is written back (rollback).
+- Errors: `invalid_params`, `not_supported` (machine-scope entries; no action is recorded), `storage_unavailable`, `internal_error` (state or rollback failure, recorded in the action log). Machine-level entries are never modified.
+
+### `startup.restore`
+
+- Params: `{ "id": "<entry id>", "consent": true }` — both required literal rules as above.
+- Result: updated `StartupInventory` (entry returns to `state: "active"` with its original value/kind or file).
+- Behavior: requires an active isolation record. HKCU Run values are rewritten with the original value name, data and registry kind (resolved from the backup directory for file backups); the startup folder file is moved back from the backup. Marked restored in SQLite and recorded as a `startup.restore` action (`succeeded`/`failed`).
+- Errors: `invalid_params`, `not_supported` (machine scope/unknown id), `conflict` (the original registry value or file already exists — nothing is overwritten — or the backup is missing), `storage_unavailable`, `internal_error`.
+
+### `recovery.get_overview`
+
+- Params: `{}` or omitted. Runs on a worker thread; read-only. Maps affected files from unresolved threats in the cached Defender threat snapshot to installed applications (read from the HKLM/WOW6432/HKCU uninstall registry keys via a fixed PowerShell script, 25 s timeout, cached 300 s) and checks whether each file currently exists (metadata only; never scans, modifies, or opens file content).
+- Result: `RecoveryOverview`:
+
+```json
+{
+  "generatedAtUnixMs": 1798765114000,
+  "threatsSnapshotLoaded": true,
+  "installedAppsScanned": 415,
+  "registryReadOk": true,
+  "registryError": null,
+  "affectedFiles": [
+    {
+      "path": "C:\\Program Files\\Example\\app.exe",
+      "exists": false,
+      "sizeBytes": null,
+      "lastModifiedUnixMs": null,
+      "threatIds": [2147727000],
+      "threatNames": ["Trojan:Win32/Example"],
+      "appName": "Example App"
+    }
+  ],
+  "affectedFilesTotal": 1,
+  "affectedApps": [
+    {
+      "name": "Example App",
+      "publisher": "Example Corp",
+      "version": "1.2.3",
+      "installLocation": "C:\\Program Files\\Example\\",
+      "registryScope": "HKLM",
+      "affectedFileCount": 1,
+      "filesPresent": 0,
+      "filesMissing": 1,
+      "threatNames": ["Trojan:Win32/Example"]
+    }
+  ],
+  "notes": [
+    "This analysis is read-only. AegisAV does not repair, reinstall, or modify applications automatically in this phase; use Windows Security for threat remediation and reinstall affected applications from their official source if needed."
+  ]
+}
+```
+
+- `affectedFiles`: capped at 200 items; `affectedApps`: capped at 100. `affectedFilesTotal` is the full count. `appName` is matched by the longest normalized install-location prefix (Defender resource prefixes such as `containerfile:_`, `file:_`, `webfile:_` are stripped). `registryReadOk: false` (with `registryError`) means the installed-app list was unavailable; affected files are still returned without app mapping.
+- No repair, reinstall, uninstall, or file operation exists in this method.
+
+### `notifications.get_feed`
+
+- Params: `{}` or `{ "limit": 1..100, "offset": 0..1000000 }` (defaults 50 / 0). Unknown keys / wrong types → `invalid_params`.
+- Result: `NotificationFeed` merging recent detections (up to 200), recent scans (up to 200) and actions (up to 100), newest first, duplicate ids removed:
+
+```json
+{
+  "generatedAtUnixMs": 1798764400000,
+  "items": [
+    {
+      "id": "detection:{A2FB4136-040D-493B-B0E8-1CBFF1067CCD}",
+      "kind": "detection",
+      "severity": "info",
+      "title": "Defender detection: PUA:Win32/FRProxy",
+      "detail": "Defender action ID 9 · status ID 106 · action success: true · resource: C:\\path\\file.exe",
+      "timestampUnixMs": 1798700000000,
+      "threatId": 335323,
+      "fileVerification": "present",
+      "verificationDetail": "Current-file check: still present on disk: C:\\path\\file.exe"
+    }
+  ],
+  "total": 234,
+  "offset": 0,
+  "limit": 50,
+  "hasMore": true,
+  "notes": [
+    "History correlates the most recent Defender detections, AegisAV scan history, and recorded actions into one local feed; no desktop notification or cloud service is used.",
+    "Current-file verification checks whether the referenced local path exists right now; it does not scan or modify the file."
+  ]
+}
+```
+
+- `kind`: `detection` | `scan` | `action`. `severity`: `info` | `warning`. `fileVerification` (detection items returned in this page only): `present` | `missing` | `null`; existence is checked locally per returned item (never a scan). No desktop toast notifications are sent.
+
+### `system.get_diagnostics`
+
+- Params: `{}` or omitted. Read-only local runtime/storage counters; nothing is uploaded.
+- Result: `Diagnostics`:
+
+```json
+{
+  "generatedAtUnixMs": 1798764000000,
+  "coreVersion": "1.0.0-rc.1",
+  "protocolVersion": 7,
+  "pid": 4740,
+  "uptimeMs": 63310,
+  "databaseSizeBytes": 1052672,
+  "scanRuns": 34,
+  "threatRecords": 61,
+  "detectionRecords": 2479,
+  "actionRecords": 0,
+  "activeStartupIsolations": 0,
+  "threatsSnapshotLoaded": true,
+  "lastThreatRefreshState": "idle",
+  "lastThreatRefreshDurationMs": 221266
+}
+```
+
+### `reports.generate`
+
+- Params: `{ "format": "markdown" | "json" }` — required; unknown keys / other formats → `invalid_params`. Runs on a worker thread; may take up to ~25 s when the Defender overview is not cached.
+- Result: `ReportDocument`:
+
+```json
+{
+  "generatedAtUnixMs": 1798764000000,
+  "format": "markdown",
+  "fileExtension": "md",
+  "suggestedFileName": "aegisav-report-20270101-051927.md",
+  "content": "# AegisAV Report\n\n- Generated (UTC): 2027-01-01 05:19:27 UTC\n- Core version: 1.0.0-rc.1 · Protocol: 7\n..."
+}
+```
+
+- Content sections: health score/band + factor table, recommendations, unresolved threats, recent scans (last 10), recent actions (last 10), diagnostics. Markdown or pretty-printed JSON. Generated locally in memory; the UI lets the user save it or copy it. No telemetry.
+- Errors: `invalid_params`, `timeout`, `storage_unavailable`, `shutting_down`.
+
 ## Events
 
 ### `core.ready`
 
 - Sent once immediately after startup, before any request is processed.
-- Payload: `{ "protocolVersion": 5, "coreVersion": "0.7.0" }`.
+- Payload: `{ "protocolVersion": 7, "coreVersion": "1.0.0-rc.1" }`.
 - UI rejects a mismatched `protocolVersion`.
 
 ### `scan.status`
@@ -430,4 +639,6 @@ Field notes:
 
 ## Method allowlist
 
-Only the seventeen methods above are accepted: `system.health`, `system.shutdown`, `defender.get_overview`, `settings.get`, `settings.set_theme`, `scan.get_status`, `scan.start`, `scan.cancel`, `scan.get_history`, `threats.get_overview`, `threats.refresh`, `threats.list`, `threats.list_detections`, `actions.list`, `smart.get_health`, `smart.get_update_status`, `smart.update_signatures`. Any other method name returns `method_not_found`. There is no method to change Defender configuration, exclusions, quarantine, startup entries, or to execute arbitrary PowerShell/processes.
+Only the twenty-five methods above are accepted: `system.health`, `system.shutdown`, `system.get_diagnostics`, `defender.get_overview`, `settings.get`, `settings.set_theme`, `scan.get_status`, `scan.start`, `scan.cancel`, `scan.get_history`, `threats.get_overview`, `threats.refresh`, `threats.list`, `threats.list_detections`, `actions.list`, `smart.get_health`, `smart.get_update_status`, `smart.update_signatures`, `emergency.get_status`, `startup.list`, `startup.disable`, `startup.restore`, `recovery.get_overview`, `notifications.get_feed`, `reports.generate`. Any other method name returns `method_not_found`.
+
+There is no method to change Defender configuration, exclusions, apply or restore quarantine, remove threats, run arbitrary PowerShell/processes, or modify machine-scope startup entries. The only methods that change local state are `settings.set_theme`, `scan.start`/`scan.cancel` (via consented UAC helper), `smart.update_signatures` (via consented UAC helper), and `startup.disable`/`startup.restore` (user-scope startup entries only, explicit `consent: true`, reversible from local backup, never elevated).

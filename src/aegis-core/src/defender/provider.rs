@@ -165,21 +165,23 @@ pub fn query_overview(shutdown: &AtomicBool) -> Result<DefenderOverview, CoreErr
         return Err(CoreError::shutting_down());
     }
 
-    let output = run_fixed_script(DEFENDER_OVERVIEW_SCRIPT, QUERY_TIMEOUT, shutdown).map_err(|e| match e {
-        PsRunError::Timeout => CoreError::timeout(format!(
-            "Defender query timed out after {} seconds.",
-            QUERY_TIMEOUT.as_secs()
-        )),
-        PsRunError::Cancelled => CoreError::shutting_down(),
-        PsRunError::Spawn(msg) => CoreError::defender_unavailable(format!(
-            "Could not start PowerShell: {}",
-            sanitize_message(&msg, 200)
-        )),
-        PsRunError::Io(msg) => CoreError::defender_unavailable(format!(
-            "PowerShell process error: {}",
-            sanitize_message(&msg, 200)
-        )),
-    })?;
+    let output = run_fixed_script(DEFENDER_OVERVIEW_SCRIPT, QUERY_TIMEOUT, shutdown).map_err(
+        |e| match e {
+            PsRunError::Timeout => CoreError::timeout(format!(
+                "Defender query timed out after {} seconds.",
+                QUERY_TIMEOUT.as_secs()
+            )),
+            PsRunError::Cancelled => CoreError::shutting_down(),
+            PsRunError::Spawn(msg) => CoreError::defender_unavailable(format!(
+                "Could not start PowerShell: {}",
+                sanitize_message(&msg, 200)
+            )),
+            PsRunError::Io(msg) => CoreError::defender_unavailable(format!(
+                "PowerShell process error: {}",
+                sanitize_message(&msg, 200)
+            )),
+        },
+    )?;
 
     if !output.success {
         let detail = sanitize_message(output.stderr.trim(), 300);
@@ -194,10 +196,14 @@ pub fn query_overview(shutdown: &AtomicBool) -> Result<DefenderOverview, CoreErr
         )));
     }
 
-    let mut overview: DefenderOverview = serde_json::from_str(output.stdout.trim()).map_err(|err| {
-        log::warn("defender_parse_failed", &format!("kind={:?}", err.classify()));
-        CoreError::defender_unavailable("Windows Defender returned an unexpected response.")
-    })?;
+    let mut overview: DefenderOverview =
+        serde_json::from_str(output.stdout.trim()).map_err(|err| {
+            log::warn(
+                "defender_parse_failed",
+                &format!("kind={:?}", err.classify()),
+            );
+            CoreError::defender_unavailable("Windows Defender returned an unexpected response.")
+        })?;
 
     overview.status.captured_at_unix_ms = crate::system::now_unix_ms();
     overview.from_cache = false;
@@ -217,7 +223,10 @@ mod tests {
         assert_eq!(overview.status.captured_at_unix_ms, 0);
         assert!(overview.status.real_time_protection_enabled);
         assert_eq!(overview.status.is_tamper_protected, Some(true));
-        assert_eq!(overview.status.tamper_protection_source.as_deref(), Some("Signatures"));
+        assert_eq!(
+            overview.status.tamper_protection_source.as_deref(),
+            Some("Signatures")
+        );
         assert_eq!(overview.status.running_mode.as_deref(), Some("Normal"));
         assert_eq!(overview.status.on_access_protection_enabled, Some(true));
         assert_eq!(overview.status.antispyware_enabled, Some(true));
@@ -261,7 +270,10 @@ mod tests {
     fn serializes_wire_names_in_camel_case() {
         let overview: DefenderOverview = serde_json::from_str(SAMPLE).expect("parse sample");
         let value = serde_json::to_value(&overview).unwrap();
-        assert_eq!(value.get("fromCache"), Some(&serde_json::Value::Bool(false)));
+        assert_eq!(
+            value.get("fromCache"),
+            Some(&serde_json::Value::Bool(false))
+        );
         assert!(value.get("from_cache").is_none());
         let status = &value["status"];
         assert!(status.get("realTimeProtectionEnabled").is_some());
@@ -269,7 +281,9 @@ mod tests {
         assert!(status.get("runningMode").is_some());
         assert!(status.get("quickScanEndTime").is_some());
         assert!(value["preferences"].get("mapsReporting").is_some());
-        assert!(value["preferences"].get("enableNetworkProtection").is_some());
+        assert!(value["preferences"]
+            .get("enableNetworkProtection")
+            .is_some());
     }
 
     #[test]

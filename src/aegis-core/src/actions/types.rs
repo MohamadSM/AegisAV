@@ -71,7 +71,10 @@ mod tests {
 
     #[test]
     fn action_status_wire_names_are_lowercase() {
-        assert_eq!(serde_json::to_string(&ActionStatus::Declined).unwrap(), "\"declined\"");
+        assert_eq!(
+            serde_json::to_string(&ActionStatus::Declined).unwrap(),
+            "\"declined\""
+        );
         assert_eq!(ActionStatus::from_str("succeeded"), ActionStatus::Succeeded);
         assert_eq!(ActionStatus::from_str("weird"), ActionStatus::Failed);
     }

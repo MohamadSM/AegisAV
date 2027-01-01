@@ -187,7 +187,9 @@ mod tests {
 
         // Shutdown is set: a real query would immediately fail, so success proves the cache was used.
         let shutdown = AtomicBool::new(true);
-        let result = service.get_overview(false, &shutdown).expect("cached overview");
+        let result = service
+            .get_overview(false, &shutdown)
+            .expect("cached overview");
         assert!(result.from_cache);
         assert_eq!(result.status.captured_at_unix_ms, 1234);
         assert_eq!(result.preferences, overview.preferences);

@@ -1,6 +1,6 @@
 use super::*;
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, AtomicUsize};
 use std::sync::mpsc;
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
@@ -77,7 +77,7 @@ fn unique_dir() -> PathBuf {
     std::env::temp_dir().join(format!("aegis-threats-test-{}-{nanos}", std::process::id()))
 }
 
-fn open_store(dir: &PathBuf) -> Arc<ScanHistoryStore> {
+fn open_store(dir: &Path) -> Arc<ScanHistoryStore> {
     Arc::new(ScanHistoryStore::open_in_dir(dir).expect("store"))
 }
 
@@ -89,7 +89,11 @@ struct ServiceHarness {
 }
 
 impl ServiceHarness {
-    fn new(store: Option<Arc<ScanHistoryStore>>, fetcher: Arc<dyn ThreatFetcher>, dir: Option<PathBuf>) -> Self {
+    fn new(
+        store: Option<Arc<ScanHistoryStore>>,
+        fetcher: Arc<dyn ThreatFetcher>,
+        dir: Option<PathBuf>,
+    ) -> Self {
         let statuses = Arc::new(Mutex::new(Vec::new()));
         let shutdown = Arc::new(AtomicBool::new(false));
         let statuses_c = Arc::clone(&statuses);
@@ -134,7 +138,12 @@ impl Drop for ServiceHarness {
 }
 
 fn sample_data() -> ThreatSnapshotData {
-    let threat = |id: i64, name: &str, severity_id: i64, active: bool, executed: bool, resources: &[&str]| ThreatRecord {
+    let threat = |id: i64,
+                  name: &str,
+                  severity_id: i64,
+                  active: bool,
+                  executed: bool,
+                  resources: &[&str]| ThreatRecord {
         threat_id: id,
         threat_name: name.to_string(),
         severity: ThreatSeverity::from_id(severity_id),
@@ -147,31 +156,47 @@ fn sample_data() -> ThreatSnapshotData {
         resources: resources.iter().map(|s| s.to_string()).collect(),
         detection_count: 0,
     };
-    let detection = |id: &str, threat_id: i64, time: Option<i64>, success: bool, action: i64| ThreatDetectionRecord {
-        detection_id: id.to_string(),
-        threat_id,
-        threat_name: None,
-        initial_detection_unix_ms: time,
-        last_status_change_unix_ms: time.map(|t| t + 10),
-        remediation_unix_ms: None,
-        threat_status_id: if success { 3 } else { 1 },
-        cleaning_action_id: action,
-        action_success: success,
-        detection_source_type_id: 2,
-        current_execution_status_id: 0,
-        additional_actions_bitmask: 0,
-        threat_status_error_code: 0,
-        am_product_version: Some("4.18.26110.10".to_string()),
-        process_name: None,
-        domain_user: None,
-        resources: vec!["C:\\bad\\file.exe".to_string()],
+    let detection = |id: &str, threat_id: i64, time: Option<i64>, success: bool, action: i64| {
+        ThreatDetectionRecord {
+            detection_id: id.to_string(),
+            threat_id,
+            threat_name: None,
+            initial_detection_unix_ms: time,
+            last_status_change_unix_ms: time.map(|t| t + 10),
+            remediation_unix_ms: None,
+            threat_status_id: if success { 3 } else { 1 },
+            cleaning_action_id: action,
+            action_success: success,
+            detection_source_type_id: 2,
+            current_execution_status_id: 0,
+            additional_actions_bitmask: 0,
+            threat_status_error_code: 0,
+            am_product_version: Some("4.18.26110.10".to_string()),
+            process_name: None,
+            domain_user: None,
+            resources: vec!["C:\\bad\\file.exe".to_string()],
+        }
     };
     ThreatSnapshotData {
         threats: vec![
-            threat(101, "Trojan:Win32/Alpha", 3, true, true, &["C:\\bad\\a.exe"]),
+            threat(
+                101,
+                "Trojan:Win32/Alpha",
+                3,
+                true,
+                true,
+                &["C:\\bad\\a.exe"],
+            ),
             threat(102, "PUA:Win32/Beta", 4, false, false, &[]),
             threat(103, "Adware:Win32/Gamma", 1, false, false, &[]),
-            threat(104, "Worm:Win32/Delta", 2, true, false, &["C:\\bad\\d.exe", "C:\\bad\\e.exe"]),
+            threat(
+                104,
+                "Worm:Win32/Delta",
+                2,
+                true,
+                false,
+                &["C:\\bad\\d.exe", "C:\\bad\\e.exe"],
+            ),
         ],
         detections: vec![
             detection("{D1}", 101, Some(3000), false, 2),
@@ -221,16 +246,27 @@ fn parser_handles_full_partial_and_single_element_payloads() {
     }"#;
     let data = parse_snapshot_json(text).expect("parse");
     assert_eq!(data.threats.len(), 2);
-    let first = data.threats.iter().find(|t| t.threat_id == 335323).expect("threat 335323");
+    let first = data
+        .threats
+        .iter()
+        .find(|t| t.threat_id == 335323)
+        .expect("threat 335323");
     assert_eq!(first.severity, ThreatSeverity::Low);
     assert!(first.is_active);
     assert_eq!(first.resources, vec!["C:\\temp\\a.exe".to_string()]);
-    let second = data.threats.iter().find(|t| t.threat_id == 42).expect("threat 42");
+    let second = data
+        .threats
+        .iter()
+        .find(|t| t.threat_id == 42)
+        .expect("threat 42");
     assert_eq!(second.severity, ThreatSeverity::Unknown);
     assert_eq!(second.threat_name, "");
     assert_eq!(data.detections.len(), 1);
     assert_eq!(data.detections[0].detection_id, "{A}");
-    assert_eq!(data.detections[0].initial_detection_unix_ms, Some(1798700000000));
+    assert_eq!(
+        data.detections[0].initial_detection_unix_ms,
+        Some(1798700000000)
+    );
     assert_eq!(data.detections[0].process_name, None);
     assert_eq!(data.detections[0].domain_user, None);
     assert!(data.detections[0].action_success);
@@ -243,7 +279,10 @@ fn parser_accepts_single_object_wrapper_and_single_resource_string() {
     assert_eq!(data.threats.len(), 1);
     assert_eq!(data.threats[0].resources, vec!["C:\\one.exe".to_string()]);
     assert_eq!(data.detections.len(), 1);
-    assert_eq!(data.detections[0].resources, vec!["C:\\one.exe".to_string()]);
+    assert_eq!(
+        data.detections[0].resources,
+        vec!["C:\\one.exe".to_string()]
+    );
 }
 
 #[test]
@@ -254,7 +293,10 @@ fn parser_flattens_nested_resource_arrays_and_trims_values() {
         data.threats[0].resources,
         vec!["C:\\a.exe".to_string(), "C:\\b.exe".to_string()]
     );
-    assert_eq!(data.detections[0].resources, vec!["C:\\nested.exe".to_string()]);
+    assert_eq!(
+        data.detections[0].resources,
+        vec!["C:\\nested.exe".to_string()]
+    );
     assert!(!THREATS_SNAPSHOT_SCRIPT.contains("Get-Resources"));
     assert!(THREATS_SNAPSHOT_SCRIPT.contains("resources = @($t.Resources | Where-Object"));
 }
@@ -279,7 +321,10 @@ fn parser_deduplicates_repeated_threat_and_detection_ids() {
     assert_eq!(threat.resources.len(), 2);
     assert_eq!(data.detections.len(), 1);
     assert!(data.detections[0].action_success);
-    assert_eq!(data.detections[0].resources, vec!["C:\\new.exe".to_string()]);
+    assert_eq!(
+        data.detections[0].resources,
+        vec!["C:\\new.exe".to_string()]
+    );
 }
 
 #[test]
@@ -297,13 +342,19 @@ fn overview_starts_unloaded_and_storage_unavailable_without_store() {
     assert!(!overview.loaded);
     assert_eq!(overview.refresh_state, ThreatRefreshState::Idle);
     assert_eq!(overview.summary.threats_total, 0);
-    assert_eq!(overview.refresh_timeout_seconds, THREATS_QUERY_TIMEOUT.as_secs());
+    assert_eq!(
+        overview.refresh_timeout_seconds,
+        THREATS_QUERY_TIMEOUT.as_secs()
+    );
 
     let err = harness.service.request_refresh().unwrap_err();
     assert_eq!(err.code, ErrorCode::StorageUnavailable);
     let err = harness.service.list_threats(None, None, false).unwrap_err();
     assert_eq!(err.code, ErrorCode::StorageUnavailable);
-    let err = harness.service.list_detections(None, None, None).unwrap_err();
+    let err = harness
+        .service
+        .list_detections(None, None, None)
+        .unwrap_err();
     assert_eq!(err.code, ErrorCode::StorageUnavailable);
 }
 
@@ -359,7 +410,10 @@ fn refresh_persists_snapshot_summary_and_paginated_lists() {
     let page1 = harness.service.list_threats(Some(2), None, false).unwrap();
     assert!(page1.has_more);
     assert_eq!(page1.items.len(), 2);
-    let page2 = harness.service.list_threats(Some(2), Some(2), false).unwrap();
+    let page2 = harness
+        .service
+        .list_threats(Some(2), Some(2), false)
+        .unwrap();
     assert!(!page2.has_more);
     assert_eq!(page2.items[0].threat_id, 102);
     assert_eq!(page2.items[1].threat_id, 103);
@@ -367,7 +421,10 @@ fn refresh_persists_snapshot_summary_and_paginated_lists() {
     let detections = harness.service.list_detections(None, None, None).unwrap();
     assert_eq!(detections.total, 4);
     assert_eq!(detections.items[0].detection_id, "{D1}");
-    assert_eq!(detections.items[0].threat_name.as_deref(), Some("Trojan:Win32/Alpha"));
+    assert_eq!(
+        detections.items[0].threat_name.as_deref(),
+        Some("Trojan:Win32/Alpha")
+    );
     assert_eq!(detections.items[0].initial_detection_unix_ms, Some(3000));
     assert_eq!(detections.items[1].detection_id, "{D3}");
     assert_eq!(detections.items[2].detection_id, "{D2}");
@@ -375,19 +432,33 @@ fn refresh_persists_snapshot_summary_and_paginated_lists() {
     assert_eq!(detections.items[3].initial_detection_unix_ms, None);
     assert_eq!(detections.items[3].cleaning_action_id, 9);
 
-    let filtered = harness.service.list_detections(Some(10), None, Some(101)).unwrap();
+    let filtered = harness
+        .service
+        .list_detections(Some(10), None, Some(101))
+        .unwrap();
     assert_eq!(filtered.total, 2);
     assert!(filtered.items.iter().all(|d| d.threat_id == 101));
     assert_eq!(filtered.items[0].detection_id, "{D1}");
     assert_eq!(filtered.items[1].detection_id, "{D2}");
 
     // A fresh service over the same database reports the cached snapshot without re-querying.
-    let reopened = ServiceHarness::new(Some(Arc::clone(&store)), FakeFetcher::ok(sample_data()), None);
+    let reopened = ServiceHarness::new(
+        Some(Arc::clone(&store)),
+        FakeFetcher::ok(sample_data()),
+        None,
+    );
     let overview = reopened.service.overview();
     assert!(overview.loaded);
     assert_eq!(overview.captured_at_unix_ms, Some(2_000_000));
     assert_eq!(overview.summary.threats_total, 4);
-    assert_eq!(reopened.service.list_threats(None, None, false).unwrap().total, 4);
+    assert_eq!(
+        reopened
+            .service
+            .list_threats(None, None, false)
+            .unwrap()
+            .total,
+        4
+    );
 }
 
 #[test]
@@ -402,7 +473,10 @@ fn failed_refresh_keeps_previous_snapshot_and_reports_error() {
     assert!(first.loaded);
     assert_eq!(first.captured_at_unix_ms, Some(2_000_000));
 
-    fetcher.set_error(ErrorCode::DefenderUnavailable, "Defender threat query failed: simulated");
+    fetcher.set_error(
+        ErrorCode::DefenderUnavailable,
+        "Defender threat query failed: simulated",
+    );
     harness.service.request_refresh().unwrap();
     let failed = harness.wait_idle();
     assert_eq!(failed.refresh_state, ThreatRefreshState::Failed);
@@ -410,7 +484,14 @@ fn failed_refresh_keeps_previous_snapshot_and_reports_error() {
     assert_eq!(failed.captured_at_unix_ms, Some(2_000_000));
     assert_eq!(failed.summary.threats_total, 4);
     assert!(failed.last_error.as_deref().unwrap().contains("simulated"));
-    assert_eq!(harness.service.list_threats(None, None, false).unwrap().total, 4);
+    assert_eq!(
+        harness
+            .service
+            .list_threats(None, None, false)
+            .unwrap()
+            .total,
+        4
+    );
 
     // A later successful refresh clears the error.
     *fetcher.result.lock().unwrap() = Ok(sample_data());
@@ -434,7 +515,9 @@ fn concurrent_refresh_returns_busy() {
     let harness = ServiceHarness::new(Some(store), fetcher, Some(dir.clone()));
 
     harness.service.request_refresh().expect("first accepted");
-    entered_rx.recv_timeout(Duration::from_secs(2)).expect("worker entered fetch");
+    entered_rx
+        .recv_timeout(Duration::from_secs(2))
+        .expect("worker entered fetch");
     let err = harness.service.request_refresh().unwrap_err();
     assert_eq!(err.code, ErrorCode::Busy);
 
@@ -455,7 +538,10 @@ fn shutdown_cancels_running_refresh_and_joins_worker() {
     harness.shutdown.store(true, Ordering::SeqCst);
     let started = Instant::now();
     harness.service.shutdown();
-    assert!(started.elapsed() < Duration::from_secs(2), "shutdown must not wait for the slow query");
+    assert!(
+        started.elapsed() < Duration::from_secs(2),
+        "shutdown must not wait for the slow query"
+    );
     let status = harness.service.status();
     assert_eq!(status.refresh_state, ThreatRefreshState::Failed);
     assert!(status.last_error.as_deref().unwrap().contains("shutdown"));
@@ -465,13 +551,31 @@ fn shutdown_cancels_running_refresh_and_joins_worker() {
 fn list_validation_errors() {
     let dir = unique_dir();
     let store = open_store(&dir);
-    let harness = ServiceHarness::new(Some(store), FakeFetcher::ok(sample_data()), Some(dir.clone()));
-    for (limit, offset) in [(Some(0), None), (Some(201), None), (None, Some(-1)), (None, Some(1_000_001))] {
-        let err = harness.service.list_threats(limit, offset, false).unwrap_err();
+    let harness = ServiceHarness::new(
+        Some(store),
+        FakeFetcher::ok(sample_data()),
+        Some(dir.clone()),
+    );
+    for (limit, offset) in [
+        (Some(0), None),
+        (Some(201), None),
+        (None, Some(-1)),
+        (None, Some(1_000_001)),
+    ] {
+        let err = harness
+            .service
+            .list_threats(limit, offset, false)
+            .unwrap_err();
         assert_eq!(err.code, ErrorCode::InvalidParams);
-        let err = harness.service.list_detections(limit, offset, None).unwrap_err();
+        let err = harness
+            .service
+            .list_detections(limit, offset, None)
+            .unwrap_err();
         assert_eq!(err.code, ErrorCode::InvalidParams);
     }
-    let err = harness.service.list_detections(None, None, Some(0)).unwrap_err();
+    let err = harness
+        .service
+        .list_detections(None, None, Some(0))
+        .unwrap_err();
     assert_eq!(err.code, ErrorCode::InvalidParams);
 }

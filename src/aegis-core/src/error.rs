@@ -16,6 +16,8 @@ pub enum ErrorCode {
     ScanNotCancellable,
     MonitoringUnavailable,
     StorageUnavailable,
+    NotSupported,
+    Conflict,
 }
 
 impl ErrorCode {
@@ -35,6 +37,8 @@ impl ErrorCode {
             Self::ScanNotCancellable => "scan_not_cancellable",
             Self::MonitoringUnavailable => "monitoring_unavailable",
             Self::StorageUnavailable => "storage_unavailable",
+            Self::NotSupported => "not_supported",
+            Self::Conflict => "conflict",
         }
     }
 }
@@ -96,7 +100,11 @@ impl CoreError {
     }
 
     pub fn no_active_scan() -> Self {
-        Self::new(ErrorCode::NoActiveScan, "No scan is currently running.", false)
+        Self::new(
+            ErrorCode::NoActiveScan,
+            "No scan is currently running.",
+            false,
+        )
     }
 
     pub fn scan_not_cancellable(message: impl Into<String>) -> Self {
@@ -109,6 +117,18 @@ impl CoreError {
 
     pub fn storage_unavailable(message: impl Into<String>) -> Self {
         Self::new(ErrorCode::StorageUnavailable, message, true)
+    }
+
+    pub fn not_supported(message: impl Into<String>) -> Self {
+        Self::new(ErrorCode::NotSupported, message, false)
+    }
+
+    pub fn conflict(message: impl Into<String>) -> Self {
+        Self::new(ErrorCode::Conflict, message, false)
+    }
+
+    pub fn operation_failed(message: impl Into<String>) -> Self {
+        Self::new(ErrorCode::InternalError, message, false)
     }
 
     pub fn to_wire(&self) -> WireError {

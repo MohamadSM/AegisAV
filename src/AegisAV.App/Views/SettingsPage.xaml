@@ -40,8 +40,36 @@
                     <TextBlock
                         Foreground="{ThemeResource TextFillColorSecondaryBrush}"
                         Style="{StaticResource CaptionTextBlockStyle}"
-                        Text="Preferences for updates, scans, and recovery will appear here with their features in later phases."
+                        Text="AegisAV applies only the preferences listed on this page. Windows and Defender security settings are never changed here."
                         TextWrapping="Wrap" />
+                </StackPanel>
+            </Border>
+
+            <Border Style="{StaticResource CardStyle}">
+                <StackPanel Spacing="10">
+                    <TextBlock Style="{StaticResource BodyStrongTextBlockStyle}" Text="About AegisAV and local data" />
+                    <TextBlock
+                        Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                        Style="{StaticResource BodyTextBlockStyle}"
+                        Text="A lightweight, local-only Windows Defender management and recovery app. No account, no telemetry, no cloud service."
+                        TextWrapping="Wrap" />
+                    <StackPanel Spacing="4">
+                        <TextBlock Style="{StaticResource BodyTextBlockStyle}" Text="{x:Bind ViewModel.AppVersionText}" />
+                        <TextBlock
+                            Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                            Style="{StaticResource BodyTextBlockStyle}"
+                            Text="{x:Bind ViewModel.CoreInfo, Mode=OneWay}"
+                            TextWrapping="Wrap" />
+                        <TextBlock
+                            Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                            Style="{StaticResource CaptionTextBlockStyle}"
+                            Text="Data stays on this device under %LOCALAPPDATA%\AegisAV (or AEGIS_DATA_DIR when set): aegis.db for scan history, threat snapshots, action records and startup backups."
+                            TextWrapping="Wrap" />
+                    </StackPanel>
+                    <StackPanel Orientation="Horizontal" Spacing="8">
+                        <Button Click="OpenReports_Click" Content="Open Reports &amp; diagnostics" />
+                        <Button Click="OpenActions_Click" Content="Open Action Center" />
+                    </StackPanel>
                 </StackPanel>
             </Border>
         </StackPanel>

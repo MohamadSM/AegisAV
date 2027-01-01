@@ -1,0 +1,127 @@
+<Page
+    x:Class="AegisAV.App.Views.ReportsPage"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    Background="Transparent"
+    Loaded="Page_Loaded">
+
+    <ScrollViewer>
+        <StackPanel
+            Margin="28,24,28,32"
+            MaxWidth="1040"
+            HorizontalAlignment="Stretch"
+            Spacing="16">
+
+            <TextBlock Style="{StaticResource TitleTextBlockStyle}" Text="Reports" />
+
+            <InfoBar
+                IsClosable="False"
+                IsOpen="{x:Bind ViewModel.HasError, Mode=OneWay}"
+                Message="{x:Bind ViewModel.ErrorMessage, Mode=OneWay}"
+                Severity="Error"
+                Title="Reports problem" />
+
+            <InfoBar
+                IsClosable="False"
+                IsOpen="{x:Bind ViewModel.HasStatus, Mode=OneWay}"
+                Message="{x:Bind ViewModel.StatusMessage, Mode=OneWay}"
+                Severity="Success"
+                Title="Done" />
+
+            <!--  Diagnostics  -->
+            <Border Padding="20" Style="{StaticResource CardStyle}">
+                <StackPanel Spacing="10">
+                    <Grid ColumnSpacing="12">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <StackPanel Grid.Column="0" Spacing="2">
+                            <TextBlock Style="{StaticResource BodyStrongTextBlockStyle}" Text="Local diagnostics" />
+                            <TextBlock
+                                Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                Style="{StaticResource CaptionTextBlockStyle}"
+                                Text="Local-only runtime and storage metrics from the AegisAV Core; nothing is uploaded." />
+                        </StackPanel>
+                        <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8">
+                            <Button
+                                Command="{x:Bind ViewModel.RefreshDiagnosticsCommand}"
+                                IsEnabled="{x:Bind ViewModel.CanRefreshDiagnostics, Mode=OneWay}">
+                                <StackPanel Orientation="Horizontal" Spacing="8">
+                                    <FontIcon FontSize="14" Glyph="&#xE72C;" />
+                                    <TextBlock Text="Refresh" />
+                                </StackPanel>
+                            </Button>
+                            <Button
+                                Command="{x:Bind ViewModel.ReconnectCommand}"
+                                Content="Reconnect"
+                                Visibility="{x:Bind ViewModel.IsDisconnected, Mode=OneWay}" />
+                        </StackPanel>
+                    </Grid>
+                    <ProgressRing
+                        Width="20"
+                        Height="20"
+                        HorizontalAlignment="Left"
+                        IsActive="{x:Bind ViewModel.IsLoadingDiagnostics, Mode=OneWay}"
+                        Visibility="{x:Bind ViewModel.IsLoadingDiagnostics, Mode=OneWay}" />
+                    <TextBlock
+                        Style="{StaticResource BodyTextBlockStyle}"
+                        Text="{x:Bind ViewModel.DiagnosticsText, Mode=OneWay}"
+                        TextWrapping="Wrap"
+                        Visibility="{x:Bind ViewModel.HasDiagnostics, Mode=OneWay}" />
+                </StackPanel>
+            </Border>
+
+            <!--  Report  -->
+            <Border Style="{StaticResource CardStyle}">
+                <StackPanel Spacing="10">
+                    <TextBlock Style="{StaticResource BodyStrongTextBlockStyle}" Text="Generate a local report" />
+                    <TextBlock
+                        Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                        Style="{StaticResource BodyTextBlockStyle}"
+                        Text="Builds a snapshot report from Defender's current status, the health assessment, the saved threat snapshot, recent scans/actions, and diagnostics. Reports stay on this device; you decide where to save them."
+                        TextWrapping="Wrap" />
+                    <StackPanel Orientation="Horizontal" Spacing="8">
+                        <Button
+                            Command="{x:Bind ViewModel.GenerateMarkdownCommand}"
+                            IsEnabled="{x:Bind ViewModel.CanGenerate, Mode=OneWay}"
+                            Content="Generate Markdown" />
+                        <Button
+                            Command="{x:Bind ViewModel.GenerateJsonCommand}"
+                            IsEnabled="{x:Bind ViewModel.CanGenerate, Mode=OneWay}"
+                            Content="Generate JSON" />
+                        <ProgressRing
+                            Width="20"
+                            Height="20"
+                            IsActive="{x:Bind ViewModel.IsGenerating, Mode=OneWay}"
+                            Visibility="{x:Bind ViewModel.IsGenerating, Mode=OneWay}" />
+                    </StackPanel>
+                    <TextBlock
+                        Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                        Style="{StaticResource CaptionTextBlockStyle}"
+                        Text="{x:Bind ViewModel.ReportInfo, Mode=OneWay}"
+                        Visibility="{x:Bind ViewModel.HasReport, Mode=OneWay}" />
+                    <TextBox
+                        Height="340"
+                        AcceptsReturn="True"
+                        FontFamily="Consolas"
+                        IsReadOnly="True"
+                        ScrollViewer.HorizontalScrollBarVisibility="Auto"
+                        ScrollViewer.VerticalScrollBarVisibility="Auto"
+                        Text="{x:Bind ViewModel.ReportContent, Mode=OneWay}"
+                        TextWrapping="Wrap"
+                        Visibility="{x:Bind ViewModel.HasReport, Mode=OneWay}" />
+                    <StackPanel Orientation="Horizontal" Spacing="8" Visibility="{x:Bind ViewModel.HasReport, Mode=OneWay}">
+                        <Button Click="SaveReport_Click" Content="Save report…" />
+                        <Button Click="CopyReport_Click" Content="Copy to clipboard" />
+                    </StackPanel>
+                    <TextBlock
+                        Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                        Style="{StaticResource CaptionTextBlockStyle}"
+                        Text="Reports can include Defender threat names and local file paths from Defender's own records. Review the content before sharing it."
+                        TextWrapping="Wrap" />
+                </StackPanel>
+            </Border>
+        </StackPanel>
+    </ScrollViewer>
+</Page>

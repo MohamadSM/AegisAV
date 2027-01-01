@@ -33,7 +33,12 @@ impl FakeLauncher {
     }
 
     fn actions(&self) -> Vec<HelperAction> {
-        self.launches.lock().unwrap().iter().map(|(a, _)| *a).collect()
+        self.launches
+            .lock()
+            .unwrap()
+            .iter()
+            .map(|(a, _)| *a)
+            .collect()
     }
 
     fn count(&self) -> usize {
@@ -225,7 +230,7 @@ impl Harness {
     }
 
     fn send_event(&self, event: &ScanEvent) {
-        self.send(MonitorLine::Event(event.clone()));
+        self.send(MonitorLine::Event(Box::new(event.clone())));
     }
 
     fn monitor_exit(&self) {
@@ -359,7 +364,10 @@ fn external_scan_start_and_finish_updates_state_history_and_terminal_hook() {
     assert!(!active.cancel_requested);
     assert!(status.can_cancel);
     assert!(!status.can_start_quick);
-    assert!(h.history_items().is_empty(), "running rows stay out of history");
+    assert!(
+        h.history_items().is_empty(),
+        "running rows stay out of history"
+    );
 
     h.send_event(&finish_event(11, "{EXT-1}", t + 60_000, 60));
     let status = h.status();
@@ -378,9 +386,8 @@ fn external_scan_start_and_finish_updates_state_history_and_terminal_hook() {
 
     h.flush();
     let emitted = h.take_emissions();
-    assert!(emitted
-        .iter()
-        .any(|s| s.active.is_none() && s.last_scan.as_ref().map(|r| r.status) == Some(RecordStatus::Completed)));
+    assert!(emitted.iter().any(|s| s.active.is_none()
+        && s.last_scan.as_ref().map(|r| r.status) == Some(RecordStatus::Completed)));
 }
 
 #[test]
@@ -401,7 +408,10 @@ fn own_start_flow_adopts_matching_event_and_completes() {
 
     h.launch_event(HelperAction::StartQuick, LauncherEvent::LaunchAccepted);
     let status = h.status();
-    assert_eq!(status.active.as_ref().unwrap().phase, ActiveScanPhase::Starting);
+    assert_eq!(
+        status.active.as_ref().unwrap().phase,
+        ActiveScanPhase::Starting
+    );
     assert_eq!(status.pending_action, None);
 
     let t = h.now() as i64;
@@ -411,7 +421,11 @@ fn own_start_flow_adopts_matching_event_and_completes() {
     assert_eq!(active.phase, ActiveScanPhase::Running);
     assert_eq!(active.source, ScanSource::Aegisav);
     assert_eq!(active.scan_id.as_deref(), Some("{OWN-1}"));
-    let row = h.history.find_by_scan_id("{OWN-1}").unwrap().expect("running row");
+    let row = h
+        .history
+        .find_by_scan_id("{OWN-1}")
+        .unwrap()
+        .expect("running row");
     assert_eq!(row.source, ScanSource::Aegisav);
     assert_eq!(row.status, RecordStatus::Running);
 
@@ -479,7 +493,10 @@ fn helper_failure_before_start_creates_start_failed_record_after_grace() {
 
     h.advance(1_000);
     let status = h.status();
-    assert_eq!(status.active.as_ref().unwrap().phase, ActiveScanPhase::Starting);
+    assert_eq!(
+        status.active.as_ref().unwrap().phase,
+        ActiveScanPhase::Starting
+    );
 
     h.advance(HELPER_EXIT_GRACE_MS);
     let status = h.status();
@@ -494,7 +511,11 @@ fn helper_failure_before_start_creates_start_failed_record_after_grace() {
     assert_eq!(last.source, ScanSource::Aegisav);
     assert_eq!(last.scan_type, ScanType::Quick);
     assert_eq!(last.error_code.as_deref(), Some("helper_exit_10"));
-    assert!(last.error_message.as_deref().unwrap().contains("access denied"));
+    assert!(last
+        .error_message
+        .as_deref()
+        .unwrap()
+        .contains("access denied"));
     assert_eq!(h.history_items().len(), 1);
     assert_eq!(h.terminals.load(Ordering::SeqCst), 0);
 }
@@ -532,7 +553,10 @@ fn late_start_event_within_grace_is_adopted_and_error_event_fails_scan() {
     );
     h.advance(HELPER_EXIT_GRACE_MS + 5_000);
     let status = h.status();
-    assert_eq!(status.active.as_ref().unwrap().scan_id.as_deref(), Some("{LATE}"));
+    assert_eq!(
+        status.active.as_ref().unwrap().scan_id.as_deref(),
+        Some("{LATE}")
+    );
 
     h.send_event(&error_event(
         31,
@@ -546,7 +570,11 @@ fn late_start_event_within_grace_is_adopted_and_error_event_fails_scan() {
     let last = status.last_scan.expect("last");
     assert_eq!(last.status, RecordStatus::Failed);
     assert_eq!(last.error_code.as_deref(), Some("0x80508023"));
-    assert!(last.error_message.as_deref().unwrap().contains("malware definition"));
+    assert!(last
+        .error_message
+        .as_deref()
+        .unwrap()
+        .contains("malware definition"));
 }
 
 #[test]
@@ -588,7 +616,11 @@ fn scheduled_skip_same_batch_does_not_emit_running() {
     assert!(status.active.is_none());
     let last = status.last_scan.expect("last");
     assert_eq!(last.status, RecordStatus::Stopped);
-    assert!(last.stop_reason.as_deref().unwrap().contains("Scheduled scan was skipped"));
+    assert!(last
+        .stop_reason
+        .as_deref()
+        .unwrap()
+        .contains("Scheduled scan was skipped"));
     assert_eq!(last.started_at_unix_ms, Some(t));
     assert_eq!(last.ended_at_unix_ms, Some(t + 2));
 }
@@ -601,7 +633,10 @@ fn pause_and_resume_events_update_phase() {
     h.send_event(&start_event(50, "{PAUSE}", t, ScanType::Full));
     h.send_event(&base_event(51, EVENT_SCAN_PAUSED, "{PAUSE}", t + 1_000));
     let status = h.status();
-    assert_eq!(status.active.as_ref().unwrap().phase, ActiveScanPhase::Paused);
+    assert_eq!(
+        status.active.as_ref().unwrap().phase,
+        ActiveScanPhase::Paused
+    );
     assert!(status.can_cancel);
     h.send_event(&base_event(52, EVENT_SCAN_RESUMED, "{PAUSE}", t + 2_000));
     assert_eq!(
@@ -637,7 +672,10 @@ fn cancel_success_flow_waiting_for_stopped_event() {
     h.send_event(&stop_event(61, "{CANCEL}", t + 5_000, Some("Unknown")));
     let status = h.status();
     assert!(status.active.is_none());
-    assert!(status.notice.is_none(), "terminal event clears control notices");
+    assert!(
+        status.notice.is_none(),
+        "terminal event clears control notices"
+    );
     let last = status.last_scan.expect("last");
     assert_eq!(last.status, RecordStatus::Stopped);
     assert_eq!(last.stop_reason.as_deref(), Some("Unknown"));
@@ -727,7 +765,10 @@ fn single_flight_start_rejected_while_active_or_pending() {
     let _ = h.ready();
     let t = h.now() as i64;
     h.send_event(&start_event(100, "{BUSY}", t, ScanType::Quick));
-    assert_err(h.m().request_start(ScanType::Full), ErrorCode::ScanInProgress);
+    assert_err(
+        h.m().request_start(ScanType::Full),
+        ErrorCode::ScanInProgress,
+    );
     h.send_event(&finish_event(101, "{BUSY}", t + 1_000, 1));
 
     assert!(h.m().request_start(ScanType::Quick).unwrap().accepted);
@@ -751,7 +792,12 @@ fn cancel_validation_errors() {
     h.launch_event(HelperAction::StartQuick, LauncherEvent::LaunchAccepted);
     assert_err(h.m().request_cancel(), ErrorCode::ScanNotCancellable);
 
-    h.send_event(&start_event(112, "{OWN-CANCEL}", h.now() as i64, ScanType::Quick));
+    h.send_event(&start_event(
+        112,
+        "{OWN-CANCEL}",
+        h.now() as i64,
+        ScanType::Quick,
+    ));
     assert!(h.m().request_cancel().unwrap().accepted);
     assert_err(h.m().request_cancel(), ErrorCode::Busy);
     h.launch_event(HelperAction::Cancel, LauncherEvent::LaunchAccepted);
@@ -791,7 +837,11 @@ fn monitor_crash_restarts_with_backoff_and_recovers() {
     assert_eq!(h.driver.starts.load(Ordering::SeqCst), 1);
 
     h.advance(999);
-    assert_eq!(h.driver.starts.load(Ordering::SeqCst), 1, "backoff not elapsed yet");
+    assert_eq!(
+        h.driver.starts.load(Ordering::SeqCst),
+        1,
+        "backoff not elapsed yet"
+    );
     h.advance(2);
     assert_eq!(h.driver.starts.load(Ordering::SeqCst), 2);
     let status = h.snapshot_status();
@@ -828,19 +878,34 @@ fn monitor_idle_stops_and_restarts_lazily_on_request() {
     h.advance_clock(9_000);
     h.send(MonitorLine::Heartbeat);
     h.tick();
-    assert_eq!(h.driver.stops.load(Ordering::SeqCst), 0, "119 s is not idle yet");
+    assert_eq!(
+        h.driver.stops.load(Ordering::SeqCst),
+        0,
+        "119 s is not idle yet"
+    );
 
     h.advance_clock(2_000);
     h.send(MonitorLine::Heartbeat);
     h.tick();
-    assert_eq!(h.driver.stops.load(Ordering::SeqCst), 1, "idle monitor stops after 120 s");
+    assert_eq!(
+        h.driver.stops.load(Ordering::SeqCst),
+        1,
+        "idle monitor stops after 120 s"
+    );
     assert!(!h.snapshot_status().monitoring_ok);
     assert_eq!(h.driver.starts.load(Ordering::SeqCst), 1);
 
     h.advance(5_000);
-    assert_eq!(h.driver.starts.load(Ordering::SeqCst), 1, "no auto restart after idle stop");
+    assert_eq!(
+        h.driver.starts.load(Ordering::SeqCst),
+        1,
+        "no auto restart after idle stop"
+    );
 
-    assert!(h.status().monitoring_ok, "next request restarts the monitor");
+    assert!(
+        h.status().monitoring_ok,
+        "next request restarts the monitor"
+    );
     assert_eq!(h.driver.starts.load(Ordering::SeqCst), 2);
 }
 
@@ -851,7 +916,10 @@ fn pre_boot_unmatched_start_becomes_interrupted_not_active() {
 
     h.send_event(&start_event(120, "{OLD}", 100_000, ScanType::Full));
     let status = h.status();
-    assert!(status.active.is_none(), "pre-boot start must not show as running");
+    assert!(
+        status.active.is_none(),
+        "pre-boot start must not show as running"
+    );
     let row = h.history.find_by_scan_id("{OLD}").unwrap().expect("row");
     assert_eq!(row.status, RecordStatus::Interrupted);
     assert_eq!(row.error_message.as_deref(), Some(INTERRUPTED_MESSAGE));
@@ -861,11 +929,18 @@ fn pre_boot_unmatched_start_becomes_interrupted_not_active() {
 
     h.send_event(&start_event(121, "{OLD-DONE}", 100_000, ScanType::Full));
     h.send_event(&finish_event(122, "{OLD-DONE}", 200_000, 100));
-    let row = h.history.find_by_scan_id("{OLD-DONE}").unwrap().expect("row");
+    let row = h
+        .history
+        .find_by_scan_id("{OLD-DONE}")
+        .unwrap()
+        .expect("row");
     assert_eq!(row.status, RecordStatus::Completed);
     assert_eq!(row.started_at_unix_ms, Some(100_000));
     assert_eq!(row.ended_at_unix_ms, Some(200_000));
-    assert_eq!(row.error_message, None, "completed scan must not keep the interrupted message");
+    assert_eq!(
+        row.error_message, None,
+        "completed scan must not keep the interrupted message"
+    );
 }
 
 #[test]
@@ -888,7 +963,10 @@ fn external_scan_during_own_starting_is_adopted_as_external() {
     h.launch_event(HelperAction::StartQuick, LauncherEvent::HelperExited(11));
     h.advance(HELPER_EXIT_GRACE_MS + 1_000);
     let status = h.status();
-    assert_eq!(status.active.as_ref().unwrap().scan_id.as_deref(), Some("{EXT-DURING}"));
+    assert_eq!(
+        status.active.as_ref().unwrap().scan_id.as_deref(),
+        Some("{EXT-DURING}")
+    );
 
     h.send_event(&finish_event(131, "{EXT-DURING}", t + 10_000, 10));
     let status = h.status();
@@ -927,7 +1005,10 @@ fn stale_launcher_event_for_wrong_action_is_ignored() {
     let callback = h.launcher.take(HelperAction::StartQuick);
     callback(HelperAction::StartFull, LauncherEvent::LaunchAccepted);
     let status = h.status();
-    assert_eq!(status.active.as_ref().unwrap().phase, ActiveScanPhase::ElevationPending);
+    assert_eq!(
+        status.active.as_ref().unwrap().phase,
+        ActiveScanPhase::ElevationPending
+    );
     assert_eq!(status.pending_action, Some(PendingAction::StartQuick));
 }
 
@@ -953,7 +1034,12 @@ fn duplicate_record_ids_are_ignored_and_orphan_terminal_is_recorded() {
     assert_eq!(h.history_items().len(), 1);
 
     // New RecordId, same Scan ID: merged into the same row.
-    h.send_event(&stop_event(151, "{ORPHAN}", t + 5_000, Some("Duplicate stop")));
+    h.send_event(&stop_event(
+        151,
+        "{ORPHAN}",
+        t + 5_000,
+        Some("Duplicate stop"),
+    ));
     assert_eq!(h.history_items().len(), 1);
     assert_eq!(h.status().last_scan.unwrap().status, RecordStatus::Stopped);
 }
@@ -1012,7 +1098,10 @@ fn unsupported_scan_types_and_shutdown_are_rejected() {
     assert_eq!(h.launcher.count(), 0);
 
     h.shutdown.store(true, Ordering::SeqCst);
-    assert_err(h.m().request_start(ScanType::Quick), ErrorCode::ShuttingDown);
+    assert_err(
+        h.m().request_start(ScanType::Quick),
+        ErrorCode::ShuttingDown,
+    );
 }
 
 #[test]
@@ -1032,11 +1121,19 @@ fn monitor_start_failures_exhaust_retries_then_manual_request_recovers() {
     h.advance(4_000);
     assert_eq!(h.driver.starts.load(Ordering::SeqCst), 4);
     h.advance(10_000);
-    assert_eq!(h.driver.starts.load(Ordering::SeqCst), 4, "retries exhausted");
+    assert_eq!(
+        h.driver.starts.load(Ordering::SeqCst),
+        4,
+        "retries exhausted"
+    );
     assert!(!h.snapshot_status().monitoring_ok);
 
     assert!(h.m().request_start(ScanType::Quick).unwrap().accepted);
-    assert_eq!(h.driver.starts.load(Ordering::SeqCst), 5, "manual request retries");
+    assert_eq!(
+        h.driver.starts.load(Ordering::SeqCst),
+        5,
+        "manual request retries"
+    );
     assert!(h.snapshot_status().monitoring_ok);
     assert_eq!(h.launcher.count(), 1);
 }
@@ -1052,11 +1149,20 @@ fn action_log_records_start_outcomes_and_cancel() {
     assert_eq!(actions.len(), 1);
     assert_eq!(actions[0].action_type, "scan.start");
     assert_eq!(actions[0].target.as_deref(), Some("quick"));
-    assert_eq!(actions[0].status, crate::actions::types::ActionStatus::Pending);
+    assert_eq!(
+        actions[0].status,
+        crate::actions::types::ActionStatus::Pending
+    );
     h.launch_event(HelperAction::StartQuick, LauncherEvent::LaunchCancelled);
     let actions = h.actions();
-    assert_eq!(actions[0].status, crate::actions::types::ActionStatus::Declined);
-    assert_eq!(actions[0].error_code.as_deref(), Some("elevation_cancelled"));
+    assert_eq!(
+        actions[0].status,
+        crate::actions::types::ActionStatus::Declined
+    );
+    assert_eq!(
+        actions[0].error_code.as_deref(),
+        Some("elevation_cancelled")
+    );
     assert!(actions[0].completed_at_unix_ms.is_some());
 
     // Successful start adoption followed by a successful cancel request and stop event.
@@ -1066,8 +1172,15 @@ fn action_log_records_start_outcomes_and_cancel() {
     h.send_event(&start_event(200, "{ACT-1}", t, ScanType::Quick));
     let actions = h.actions();
     assert_eq!(actions.len(), 2);
-    assert_eq!(actions[0].status, crate::actions::types::ActionStatus::Succeeded);
-    assert!(actions[0].outcome.as_deref().unwrap().contains("Quick scan started"));
+    assert_eq!(
+        actions[0].status,
+        crate::actions::types::ActionStatus::Succeeded
+    );
+    assert!(actions[0]
+        .outcome
+        .as_deref()
+        .unwrap()
+        .contains("Quick scan started"));
     assert!(actions[0].outcome.as_deref().unwrap().contains("{ACT-1}"));
 
     assert!(h.m().request_cancel().unwrap().accepted);
@@ -1076,11 +1189,17 @@ fn action_log_records_start_outcomes_and_cancel() {
     let actions = h.actions();
     assert_eq!(actions.len(), 3);
     assert_eq!(actions[0].action_type, "scan.cancel");
-    assert_eq!(actions[0].status, crate::actions::types::ActionStatus::Succeeded);
+    assert_eq!(
+        actions[0].status,
+        crate::actions::types::ActionStatus::Succeeded
+    );
     h.send_event(&stop_event(201, "{ACT-1}", t + 5_000, Some("Unknown")));
     // Completed cancel action stays succeeded after the terminal stop event.
     let actions = h.actions();
-    assert_eq!(actions[0].status, crate::actions::types::ActionStatus::Succeeded);
+    assert_eq!(
+        actions[0].status,
+        crate::actions::types::ActionStatus::Succeeded
+    );
 }
 
 #[test]
@@ -1097,7 +1216,10 @@ fn action_log_records_failed_starts_and_cancel_helper_failures() {
     let actions = h.actions();
     assert_eq!(actions[0].action_type, "scan.start");
     assert_eq!(actions[0].target.as_deref(), Some("full"));
-    assert_eq!(actions[0].status, crate::actions::types::ActionStatus::Failed);
+    assert_eq!(
+        actions[0].status,
+        crate::actions::types::ActionStatus::Failed
+    );
     assert_eq!(actions[0].error_code.as_deref(), Some("helper_exit_10"));
 
     let t = h.now() as i64;
@@ -1107,8 +1229,14 @@ fn action_log_records_failed_starts_and_cancel_helper_failures() {
     h.launch_event(HelperAction::Cancel, LauncherEvent::HelperExited(10));
     let actions = h.actions();
     assert_eq!(actions[0].action_type, "scan.cancel");
-    assert_eq!(actions[0].status, crate::actions::types::ActionStatus::Failed);
-    assert_eq!(actions[0].error_code.as_deref(), Some("cancel_helper_exit_10"));
+    assert_eq!(
+        actions[0].status,
+        crate::actions::types::ActionStatus::Failed
+    );
+    assert_eq!(
+        actions[0].error_code.as_deref(),
+        Some("cancel_helper_exit_10")
+    );
 }
 
 #[test]
@@ -1122,7 +1250,10 @@ fn action_log_records_uac_decline_when_external_scan_appeared() {
     let actions = h.actions();
     assert_eq!(actions.len(), 1, "external scan is not an AegisAV action");
     assert_eq!(actions[0].action_type, "scan.start");
-    assert_eq!(actions[0].status, crate::actions::types::ActionStatus::Declined);
+    assert_eq!(
+        actions[0].status,
+        crate::actions::types::ActionStatus::Declined
+    );
 }
 
 #[test]
@@ -1136,10 +1267,16 @@ fn debounced_status_emission_collapses_rapid_changes() {
     h.send_event(&base_event(181, EVENT_SCAN_PAUSED, "{EMIT}", t + 1));
     h.send_event(&base_event(182, EVENT_SCAN_RESUMED, "{EMIT}", t + 2));
     h.send_event(&finish_event(183, "{EMIT}", t + 3, 1));
-    assert!(h.take_emissions().is_empty(), "nothing emitted before debounce window");
+    assert!(
+        h.take_emissions().is_empty(),
+        "nothing emitted before debounce window"
+    );
     h.flush();
     let emitted = h.take_emissions();
     assert_eq!(emitted.len(), 1);
     assert!(emitted[0].active.is_none());
-    assert_eq!(emitted[0].last_scan.as_ref().unwrap().status, RecordStatus::Completed);
+    assert_eq!(
+        emitted[0].last_scan.as_ref().unwrap().status,
+        RecordStatus::Completed
+    );
 }

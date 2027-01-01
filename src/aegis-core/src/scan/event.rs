@@ -61,7 +61,12 @@ impl ScanEvent {
         if user.is_empty() {
             return None;
         }
-        match self.domain.as_deref().map(str::trim).filter(|d| !d.is_empty()) {
+        match self
+            .domain
+            .as_deref()
+            .map(str::trim)
+            .filter(|d| !d.is_empty())
+        {
             Some(domain) => Some(format!("{domain}\\{user}")),
             None => Some(user.to_string()),
         }
@@ -84,7 +89,7 @@ impl ScanEvent {
 /// One line emitted by the PowerShell event-log monitor.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum MonitorLine {
-    Event(ScanEvent),
+    Event(Box<ScanEvent>),
     /// First backlog pass completed (`{"ready": true}`).
     Ready,
     /// Periodic liveness line (`{"heartbeat": true}`) emitted while idle.
@@ -158,7 +163,12 @@ pub fn parse_monitor_line(line: &str) -> MonitorLine {
     if raw.heartbeat == Some(true) {
         return MonitorLine::Heartbeat;
     }
-    if let Some(error) = raw.error.as_deref().map(str::trim).filter(|e| !e.is_empty()) {
+    if let Some(error) = raw
+        .error
+        .as_deref()
+        .map(str::trim)
+        .filter(|e| !e.is_empty())
+    {
         return MonitorLine::ScriptError(error.to_string());
     }
     let Some(record_id) = raw.record_id else {
@@ -174,7 +184,7 @@ pub fn parse_monitor_line(line: &str) -> MonitorLine {
         return MonitorLine::Ignored("missing timeUnixMs".to_string());
     };
 
-    MonitorLine::Event(ScanEvent {
+    MonitorLine::Event(Box::new(ScanEvent {
         record_id,
         event_id,
         time_unix_ms,
@@ -193,7 +203,7 @@ pub fn parse_monitor_line(line: &str) -> MonitorLine {
         scan_time_seconds: raw.scan_time_seconds,
         error_code: clean_opt(raw.error_code),
         error_description: clean_opt(raw.error_description),
-    })
+    }))
 }
 
 /// Scan IDs are compared and merged case-insensitively; store a canonical uppercase form.
@@ -228,7 +238,7 @@ mod tests {
 
     fn expect_event(line: &str) -> ScanEvent {
         match parse_monitor_line(line) {
-            MonitorLine::Event(event) => event,
+            MonitorLine::Event(event) => *event,
             other => panic!("expected event, got {other:?}"),
         }
     }
@@ -239,7 +249,10 @@ mod tests {
         assert_eq!(event.record_id, 5795);
         assert_eq!(event.event_id, 1000);
         assert_eq!(event.time_unix_ms, 1798695900883);
-        assert_eq!(event.scan_id.as_deref(), Some("{589D9EBD-6064-4F58-91C9-7198E30D78C2}"));
+        assert_eq!(
+            event.scan_id.as_deref(),
+            Some("{589D9EBD-6064-4F58-91C9-7198E30D78C2}")
+        );
         assert_eq!(event.scan_type(), ScanType::Quick);
         assert_eq!(event.initiator().as_deref(), Some("NT AUTHORITY\\SYSTEM"));
         assert_eq!(event.trigger.as_deref(), Some("Scheduled maintenance"));
@@ -265,7 +278,10 @@ mod tests {
         assert_eq!(start.scan_id, finish.scan_id);
         assert_eq!(finish.event_id, 1001);
         assert_eq!(finish.initiator().as_deref(), Some("DEVBOX\\MohamadSM"));
-        assert_eq!(finish.scan_time_total_seconds(), Some(5 * 3600 + 12 * 60 + 5));
+        assert_eq!(
+            finish.scan_time_total_seconds(),
+            Some(5 * 3600 + 12 * 60 + 5)
+        );
         assert_eq!(finish.trigger, None);
     }
 
@@ -306,21 +322,32 @@ mod tests {
     #[test]
     fn ready_and_heartbeat_lines_are_distinct_from_events() {
         assert_eq!(parse_monitor_line(r#"{"ready":true}"#), MonitorLine::Ready);
-        assert_eq!(parse_monitor_line(r#"{"heartbeat":true}"#), MonitorLine::Heartbeat);
-        assert_eq!(parse_monitor_line(r#"{"ready":false}"#), MonitorLine::Ignored("missing recordId".to_string()));
+        assert_eq!(
+            parse_monitor_line(r#"{"heartbeat":true}"#),
+            MonitorLine::Heartbeat
+        );
+        assert_eq!(
+            parse_monitor_line(r#"{"ready":false}"#),
+            MonitorLine::Ignored("missing recordId".to_string())
+        );
     }
 
     #[test]
     fn script_errors_are_reported_separately() {
         match parse_monitor_line(r#"{"error":"The RPC server is unavailable"}"#) {
-            MonitorLine::ScriptError(message) => assert_eq!(message, "The RPC server is unavailable"),
+            MonitorLine::ScriptError(message) => {
+                assert_eq!(message, "The RPC server is unavailable")
+            }
             other => panic!("expected script error, got {other:?}"),
         }
     }
 
     #[test]
     fn malformed_or_unsupported_lines_are_ignored() {
-        assert!(matches!(parse_monitor_line("{not json"), MonitorLine::Ignored(_)));
+        assert!(matches!(
+            parse_monitor_line("{not json"),
+            MonitorLine::Ignored(_)
+        ));
         assert!(matches!(parse_monitor_line(""), MonitorLine::Ignored(_)));
         assert!(matches!(
             parse_monitor_line(r#"{"recordId":1,"eventId":1116,"timeUnixMs":1}"#),

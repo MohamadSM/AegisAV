@@ -5,9 +5,7 @@ use std::path::PathBuf;
 use std::sync::atomic::AtomicU64;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use crate::defender::provider::{
-    DefenderOverview, DefenderPreferences, DefenderStatus,
-};
+use crate::defender::provider::{DefenderOverview, DefenderPreferences, DefenderStatus};
 use crate::error::ErrorCode;
 use crate::scan::elevation::{ElevatedLauncher, HelperAction, LauncherCallback, LauncherEvent};
 use crate::threats::types::{
@@ -67,10 +65,7 @@ struct FakeOverview {
 
 impl FakeOverview {
     fn new(results: Vec<Result<DefenderOverview, CoreError>>) -> Arc<Self> {
-        let fallback = results
-            .iter()
-            .rev()
-            .find_map(|r| r.as_ref().ok().cloned());
+        let fallback = results.iter().rev().find_map(|r| r.as_ref().ok().cloned());
         Arc::new(Self {
             queue: Mutex::new(results.into()),
             calls: Mutex::new(Vec::new()),
@@ -123,7 +118,10 @@ impl FakeLauncher {
             {
                 return callback;
             }
-            assert!(Instant::now() < deadline, "launcher was never called for {action:?}");
+            assert!(
+                Instant::now() < deadline,
+                "launcher was never called for {action:?}"
+            );
             thread::sleep(Duration::from_millis(5));
         }
     }
@@ -260,7 +258,10 @@ impl Harness {
             if status.phase == SignatureUpdatePhase::Idle {
                 return status;
             }
-            assert!(Instant::now() < deadline, "update did not settle: {status:?}");
+            assert!(
+                Instant::now() < deadline,
+                "update did not settle: {status:?}"
+            );
             thread::sleep(Duration::from_millis(5));
         }
     }
@@ -293,7 +294,10 @@ fn healthy_signals_produce_full_score_and_no_action_recommendation() {
     assert_eq!(health.score, 100);
     assert_eq!(health.band, "healthy");
     assert_eq!(health.factors.len(), 7);
-    assert!(health.factors.iter().all(|f| f.status == HealthFactorStatus::Pass));
+    assert!(health
+        .factors
+        .iter()
+        .all(|f| f.status == HealthFactorStatus::Pass));
     assert_eq!(health.recommendations.len(), 1);
     assert_eq!(health.recommendations[0].kind, "none");
     assert_eq!(health.unresolved_threats_total, 0);
@@ -336,7 +340,10 @@ fn risky_signals_lower_score_and_emit_prioritized_recommendations() {
     assert_eq!(health.band, "at_risk");
     assert!(health.score < 60, "score was {}", health.score);
     let factor = |id: &str| health.factors.iter().find(|f| f.id == id).unwrap();
-    assert_eq!(factor("realtime_protection").status, HealthFactorStatus::Fail);
+    assert_eq!(
+        factor("realtime_protection").status,
+        HealthFactorStatus::Fail
+    );
     assert_eq!(factor("signatures").status, HealthFactorStatus::Fail);
     assert_eq!(factor("active_threats").status, HealthFactorStatus::Fail);
     assert_eq!(factor("tamper").status, HealthFactorStatus::Fail);
@@ -350,14 +357,21 @@ fn risky_signals_lower_score_and_emit_prioritized_recommendations() {
     assert_eq!(health.unresolved_threats[1].threat_id, 11);
     assert_eq!(health.unresolved_threats[1].failed_detections, 1);
 
-    let kinds: Vec<&str> = health.recommendations.iter().map(|r| r.kind.as_str()).collect();
+    let kinds: Vec<&str> = health
+        .recommendations
+        .iter()
+        .map(|r| r.kind.as_str())
+        .collect();
     assert_eq!(kinds[0], "open_windows_security");
     assert!(kinds.contains(&"update_signatures"));
     assert!(kinds.contains(&"start_quick_scan"));
     assert!(kinds.contains(&"start_full_scan"));
     assert!(!kinds.contains(&"none"));
     // The update recommendation is placed before scan recommendations.
-    let update_pos = kinds.iter().position(|k| *k == "update_signatures").unwrap();
+    let update_pos = kinds
+        .iter()
+        .position(|k| *k == "update_signatures")
+        .unwrap();
     let quick_pos = kinds.iter().position(|k| *k == "start_quick_scan").unwrap();
     assert!(update_pos < quick_pos);
 }
@@ -365,17 +379,30 @@ fn risky_signals_lower_score_and_emit_prioritized_recommendations() {
 #[test]
 fn missing_overview_and_unloaded_threats_are_reported_as_unknown_not_healthy() {
     let h = Harness::new(
-        vec![Err(CoreError::defender_unavailable("simulated status failure"))],
+        vec![Err(CoreError::defender_unavailable(
+            "simulated status failure",
+        ))],
         None,
     );
     let health = h.service.get_health();
     assert!(!health.overview_available);
-    assert!(health.overview_error.as_deref().unwrap().contains("simulated"));
+    assert!(health
+        .overview_error
+        .as_deref()
+        .unwrap()
+        .contains("simulated"));
     assert!(!health.threats_snapshot_loaded);
     assert_eq!(health.score, 0);
     assert_eq!(health.band, "at_risk");
-    assert!(health.factors.iter().all(|f| f.status == HealthFactorStatus::Unknown));
-    let kinds: Vec<&str> = health.recommendations.iter().map(|r| r.kind.as_str()).collect();
+    assert!(health
+        .factors
+        .iter()
+        .all(|f| f.status == HealthFactorStatus::Unknown));
+    let kinds: Vec<&str> = health
+        .recommendations
+        .iter()
+        .map(|r| r.kind.as_str())
+        .collect();
     assert!(kinds.contains(&"open_windows_security"));
     assert!(kinds.contains(&"load_threat_data"));
     assert!(!kinds.contains(&"none"));
@@ -389,9 +416,16 @@ fn unloaded_threats_reduce_score_and_request_loading() {
     assert!(!health.threats_snapshot_loaded);
     assert_eq!(health.score, 80);
     assert_eq!(health.band, "attention");
-    let active = health.factors.iter().find(|f| f.id == "active_threats").unwrap();
+    let active = health
+        .factors
+        .iter()
+        .find(|f| f.id == "active_threats")
+        .unwrap();
     assert_eq!(active.status, HealthFactorStatus::Unknown);
-    assert!(health.recommendations.iter().any(|r| r.kind == "load_threat_data"));
+    assert!(health
+        .recommendations
+        .iter()
+        .any(|r| r.kind == "load_threat_data"));
 }
 
 #[test]
@@ -411,16 +445,35 @@ fn update_success_verifies_changed_signatures_and_records_action() {
     assert!(started.started_at_unix_ms.is_some());
 
     let callback = h.launcher.wait_callback(HelperAction::UpdateSignatures);
-    callback(HelperAction::UpdateSignatures, LauncherEvent::LaunchAccepted);
-    assert_eq!(h.service.get_update_status().phase, SignatureUpdatePhase::Updating);
-    callback(HelperAction::UpdateSignatures, LauncherEvent::HelperExited(0));
+    callback(
+        HelperAction::UpdateSignatures,
+        LauncherEvent::LaunchAccepted,
+    );
+    assert_eq!(
+        h.service.get_update_status().phase,
+        SignatureUpdatePhase::Updating
+    );
+    callback(
+        HelperAction::UpdateSignatures,
+        LauncherEvent::HelperExited(0),
+    );
     let final_status = h.wait_idle();
 
     assert_eq!(final_status.phase, SignatureUpdatePhase::Idle);
     assert_eq!(final_status.verified, Some(true));
-    assert_eq!(final_status.before.as_ref().unwrap().version.as_deref(), Some("1.0"));
-    assert_eq!(final_status.after.as_ref().unwrap().version.as_deref(), Some("2.0"));
-    assert!(final_status.message.contains("updated and verified"), "{}", final_status.message);
+    assert_eq!(
+        final_status.before.as_ref().unwrap().version.as_deref(),
+        Some("1.0")
+    );
+    assert_eq!(
+        final_status.after.as_ref().unwrap().version.as_deref(),
+        Some("2.0")
+    );
+    assert!(
+        final_status.message.contains("updated and verified"),
+        "{}",
+        final_status.message
+    );
     assert!(final_status.message.contains("1.0"));
     assert!(final_status.message.contains("2.0"));
     assert!(final_status.last_error.is_none());
@@ -432,12 +485,17 @@ fn update_success_verifies_changed_signatures_and_records_action() {
     let action = &actions[0];
     assert_eq!(action.action_type, "update.signatures");
     assert_eq!(action.target.as_deref(), Some("signatures"));
-    assert_eq!(action.status, crate::actions::types::ActionStatus::Succeeded);
+    assert_eq!(
+        action.status,
+        crate::actions::types::ActionStatus::Succeeded
+    );
     assert!(!action.reversible);
     assert!(action.outcome.as_deref().unwrap().contains("verified"));
     assert!(action.completed_at_unix_ms.is_some());
     let emitted = h.statuses.lock().unwrap().clone();
-    assert!(emitted.iter().any(|s| s.phase == SignatureUpdatePhase::Verifying));
+    assert!(emitted
+        .iter()
+        .any(|s| s.phase == SignatureUpdatePhase::Verifying));
 }
 
 #[test]
@@ -445,7 +503,10 @@ fn update_uac_cancelled_records_declined_action() {
     let h = Harness::new(vec![Ok(base_overview())], None);
     h.service.request_update().unwrap();
     let callback = h.launcher.wait_callback(HelperAction::UpdateSignatures);
-    callback(HelperAction::UpdateSignatures, LauncherEvent::LaunchCancelled);
+    callback(
+        HelperAction::UpdateSignatures,
+        LauncherEvent::LaunchCancelled,
+    );
     let status = h.service.get_update_status();
     assert_eq!(status.phase, SignatureUpdatePhase::Idle);
     assert!(status.message.contains("cancelled"), "{}", status.message);
@@ -453,8 +514,14 @@ fn update_uac_cancelled_records_declined_action() {
     assert!(status.last_error.is_none());
     let actions = h.actions();
     assert_eq!(actions.len(), 1);
-    assert_eq!(actions[0].status, crate::actions::types::ActionStatus::Declined);
-    assert_eq!(actions[0].error_code.as_deref(), Some("elevation_cancelled"));
+    assert_eq!(
+        actions[0].status,
+        crate::actions::types::ActionStatus::Declined
+    );
+    assert_eq!(
+        actions[0].error_code.as_deref(),
+        Some("elevation_cancelled")
+    );
     assert_eq!(h.overview.calls(), vec![false]);
 }
 
@@ -470,24 +537,48 @@ fn update_launch_failed_and_helper_failure_record_failed_actions() {
     let status = h.service.get_update_status();
     assert_eq!(status.phase, SignatureUpdatePhase::Idle);
     assert!(status.message.contains("failed"));
-    assert!(status.last_error.as_deref().unwrap().contains("Access is denied"));
+    assert!(status
+        .last_error
+        .as_deref()
+        .unwrap()
+        .contains("Access is denied"));
     let actions = h.actions();
-    assert_eq!(actions[0].status, crate::actions::types::ActionStatus::Failed);
+    assert_eq!(
+        actions[0].status,
+        crate::actions::types::ActionStatus::Failed
+    );
     assert_eq!(actions[0].error_code.as_deref(), Some("elevation_failed"));
 
     h.service.request_update().expect("second attempt accepted");
     let callback = h.launcher.wait_callback(HelperAction::UpdateSignatures);
-    callback(HelperAction::UpdateSignatures, LauncherEvent::LaunchAccepted);
-    callback(HelperAction::UpdateSignatures, LauncherEvent::HelperExited(10));
+    callback(
+        HelperAction::UpdateSignatures,
+        LauncherEvent::LaunchAccepted,
+    );
+    callback(
+        HelperAction::UpdateSignatures,
+        LauncherEvent::HelperExited(10),
+    );
     let status = h.service.get_update_status();
     assert_eq!(status.phase, SignatureUpdatePhase::Idle);
-    assert!(status.last_error.as_deref().unwrap().contains("access denied"));
+    assert!(status
+        .last_error
+        .as_deref()
+        .unwrap()
+        .contains("access denied"));
     assert!(status.message.contains("failed"));
     assert_eq!(status.verified, None);
-    assert_eq!(h.overview.calls(), vec![false, false], "no verification after helper failure");
+    assert_eq!(
+        h.overview.calls(),
+        vec![false, false],
+        "no verification after helper failure"
+    );
     let actions = h.actions();
     assert_eq!(actions.len(), 2);
-    assert_eq!(actions[0].status, crate::actions::types::ActionStatus::Failed);
+    assert_eq!(
+        actions[0].status,
+        crate::actions::types::ActionStatus::Failed
+    );
     assert_eq!(actions[0].error_code.as_deref(), Some("helper_exit_10"));
 }
 
@@ -496,14 +587,27 @@ fn update_unchanged_signatures_reports_honest_unverified_change() {
     let h = Harness::new(vec![Ok(base_overview()), Ok(base_overview())], None);
     h.service.request_update().unwrap();
     let callback = h.launcher.wait_callback(HelperAction::UpdateSignatures);
-    callback(HelperAction::UpdateSignatures, LauncherEvent::LaunchAccepted);
-    callback(HelperAction::UpdateSignatures, LauncherEvent::HelperExited(0));
+    callback(
+        HelperAction::UpdateSignatures,
+        LauncherEvent::LaunchAccepted,
+    );
+    callback(
+        HelperAction::UpdateSignatures,
+        LauncherEvent::HelperExited(0),
+    );
     let status = h.wait_idle();
     assert_eq!(status.verified, Some(false));
-    assert!(status.message.contains("still reports"), "{}", status.message);
+    assert!(
+        status.message.contains("still reports"),
+        "{}",
+        status.message
+    );
     assert!(status.message.contains("already have been current"));
     assert!(status.last_error.is_none());
-    assert_eq!(h.actions()[0].status, crate::actions::types::ActionStatus::Succeeded);
+    assert_eq!(
+        h.actions()[0].status,
+        crate::actions::types::ActionStatus::Succeeded
+    );
 }
 
 #[test]
@@ -517,14 +621,27 @@ fn update_verification_failure_is_reported_honestly() {
     );
     h.service.request_update().unwrap();
     let callback = h.launcher.wait_callback(HelperAction::UpdateSignatures);
-    callback(HelperAction::UpdateSignatures, LauncherEvent::LaunchAccepted);
-    callback(HelperAction::UpdateSignatures, LauncherEvent::HelperExited(0));
+    callback(
+        HelperAction::UpdateSignatures,
+        LauncherEvent::LaunchAccepted,
+    );
+    callback(
+        HelperAction::UpdateSignatures,
+        LauncherEvent::HelperExited(0),
+    );
     let status = h.wait_idle();
     assert_eq!(status.verified, None);
     assert!(status.after.is_none());
     assert!(status.message.contains("verification with Defender failed"));
-    assert!(status.last_error.as_deref().unwrap().contains("verification query failed"));
-    assert_eq!(h.actions()[0].status, crate::actions::types::ActionStatus::Succeeded);
+    assert!(status
+        .last_error
+        .as_deref()
+        .unwrap()
+        .contains("verification query failed"));
+    assert_eq!(
+        h.actions()[0].status,
+        crate::actions::types::ActionStatus::Succeeded
+    );
 }
 
 #[test]
@@ -538,8 +655,14 @@ fn update_without_before_state_is_not_claimed_verified() {
     );
     h.service.request_update().unwrap();
     let callback = h.launcher.wait_callback(HelperAction::UpdateSignatures);
-    callback(HelperAction::UpdateSignatures, LauncherEvent::LaunchAccepted);
-    callback(HelperAction::UpdateSignatures, LauncherEvent::HelperExited(0));
+    callback(
+        HelperAction::UpdateSignatures,
+        LauncherEvent::LaunchAccepted,
+    );
+    callback(
+        HelperAction::UpdateSignatures,
+        LauncherEvent::HelperExited(0),
+    );
     let status = h.wait_idle();
     assert_eq!(status.verified, None);
     assert!(status.message.contains("no before-state"));
@@ -553,10 +676,19 @@ fn concurrent_update_requests_return_busy_and_reset_after_cancel() {
     let err = h.service.request_update().unwrap_err();
     assert_eq!(err.code, ErrorCode::Busy);
     let callback = h.launcher.wait_callback(HelperAction::UpdateSignatures);
-    callback(HelperAction::UpdateSignatures, LauncherEvent::LaunchCancelled);
-    assert_eq!(h.service.get_update_status().phase, SignatureUpdatePhase::Idle);
+    callback(
+        HelperAction::UpdateSignatures,
+        LauncherEvent::LaunchCancelled,
+    );
+    assert_eq!(
+        h.service.get_update_status().phase,
+        SignatureUpdatePhase::Idle
+    );
     assert!(h.service.request_update().is_ok());
     let callback = h.launcher.wait_callback(HelperAction::UpdateSignatures);
-    callback(HelperAction::UpdateSignatures, LauncherEvent::LaunchCancelled);
+    callback(
+        HelperAction::UpdateSignatures,
+        LauncherEvent::LaunchCancelled,
+    );
     assert_eq!(h.actions().len(), 2);
 }

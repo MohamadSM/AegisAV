@@ -154,7 +154,7 @@ pub struct ScanRecord {
     pub error_message: Option<String>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ScanStatus {
     pub active: Option<ActiveScan>,
@@ -180,41 +180,46 @@ pub struct ScanHistoryPage {
     pub has_more: bool,
 }
 
-impl Default for ScanStatus {
-    fn default() -> Self {
-        Self {
-            active: None,
-            pending_action: None,
-            notice: None,
-            last_scan: None,
-            monitoring_ok: false,
-            can_start_quick: false,
-            can_start_full: false,
-            can_cancel: false,
-        }
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
     fn wire_names_match_contract() {
-        assert_eq!(serde_json::to_string(&ScanType::Quick).unwrap(), "\"quick\"");
-        assert_eq!(serde_json::to_string(&ScanSource::Aegisav).unwrap(), "\"aegisav\"");
-        assert_eq!(serde_json::to_string(&RecordStatus::StartFailed).unwrap(), "\"startFailed\"");
+        assert_eq!(
+            serde_json::to_string(&ScanType::Quick).unwrap(),
+            "\"quick\""
+        );
+        assert_eq!(
+            serde_json::to_string(&ScanSource::Aegisav).unwrap(),
+            "\"aegisav\""
+        );
+        assert_eq!(
+            serde_json::to_string(&RecordStatus::StartFailed).unwrap(),
+            "\"startFailed\""
+        );
         assert_eq!(
             serde_json::to_string(&ActiveScanPhase::ElevationPending).unwrap(),
             "\"elevationPending\""
         );
-        assert_eq!(serde_json::to_string(&PendingAction::StartQuick).unwrap(), "\"startQuick\"");
-        assert_eq!(serde_json::to_string(&NoticeSeverity::Warning).unwrap(), "\"warning\"");
+        assert_eq!(
+            serde_json::to_string(&PendingAction::StartQuick).unwrap(),
+            "\"startQuick\""
+        );
+        assert_eq!(
+            serde_json::to_string(&NoticeSeverity::Warning).unwrap(),
+            "\"warning\""
+        );
     }
 
     #[test]
     fn scan_type_roundtrips_through_strings() {
-        for value in [ScanType::Quick, ScanType::Full, ScanType::Custom, ScanType::Unknown] {
+        for value in [
+            ScanType::Quick,
+            ScanType::Full,
+            ScanType::Custom,
+            ScanType::Unknown,
+        ] {
             assert_eq!(ScanType::from_str(value.as_str()), value);
         }
         assert_eq!(ScanType::from_str("offline"), ScanType::Unknown);

@@ -19,6 +19,12 @@ public sealed partial class SettingsPage : Page
 
     public SettingsViewModel ViewModel { get; }
 
+    public Action<string>? NavigateRequested { get; set; }
+
+    private void OpenReports_Click(object sender, RoutedEventArgs e) => NavigateRequested?.Invoke("reports");
+
+    private void OpenActions_Click(object sender, RoutedEventArgs e) => NavigateRequested?.Invoke("actions");
+
     private async void OnLoaded(object sender, RoutedEventArgs e)
     {
         await ViewModel.LoadAsync();

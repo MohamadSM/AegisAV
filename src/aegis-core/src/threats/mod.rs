@@ -117,8 +117,7 @@ impl ThreatFetcher for CimThreatFetcher {
                 "Windows Defender threat query failed: {detail}"
             )));
         }
-        parse_snapshot_json(output.stdout.trim())
-            .map_err(CoreError::defender_unavailable)
+        parse_snapshot_json(output.stdout.trim()).map_err(CoreError::defender_unavailable)
     }
 }
 
@@ -280,7 +279,8 @@ pub fn parse_snapshot_json(text: &str) -> Result<ThreatSnapshotData, String> {
         .map_err(|_| "Windows Defender returned an unexpected threat response.".to_string())?;
     // Defender's provider can return duplicate rows for the same ThreatID/DetectionID on systems
     // with large histories; keep the latest row and merge file resources.
-    let mut threats: std::collections::HashMap<i64, ThreatRecord> = std::collections::HashMap::new();
+    let mut threats: std::collections::HashMap<i64, ThreatRecord> =
+        std::collections::HashMap::new();
     for item in raw.threats {
         let Some(threat_id) = item.threat_id else {
             continue;
@@ -416,7 +416,10 @@ impl ThreatService {
                 ),
                 Ok(None) => (false, None, None, ThreatSummary::default()),
                 Err(err) => {
-                    log::warn("threat_meta_read_failed", &sanitize_message(&err.to_string(), 200));
+                    log::warn(
+                        "threat_meta_read_failed",
+                        &sanitize_message(&err.to_string(), 200),
+                    );
                     (false, None, None, ThreatSummary::default())
                 }
             },
@@ -442,7 +445,9 @@ impl ThreatService {
     }
 
     fn lock_state(&self) -> MutexGuard<'_, State> {
-        self.state.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+        self.state
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
     }
 
     pub fn overview(&self) -> ThreatOverview {
@@ -490,7 +495,10 @@ impl ThreatService {
         let service = Arc::clone(self);
         let handle = thread::spawn(move || service.run_refresh(store, started));
         {
-            let mut worker = self.worker.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+            let mut worker = self
+                .worker
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
             if let Some(previous) = worker.take() {
                 let _ = previous.join();
             }
@@ -559,13 +567,13 @@ impl ThreatService {
         only_active: bool,
     ) -> Result<ThreatPage, CoreError> {
         let limit = limit.unwrap_or(DEFAULT_THREATS_PAGE_LIMIT);
-        if limit == 0 || limit > MAX_THREATS_PAGE_LIMIT {
+        if !(1..=MAX_THREATS_PAGE_LIMIT).contains(&limit) {
             return Err(CoreError::invalid_params(format!(
                 "'limit' must be between 1 and {MAX_THREATS_PAGE_LIMIT}."
             )));
         }
         let offset = offset.unwrap_or(0);
-        if offset < 0 || offset > MAX_THREATS_PAGE_OFFSET {
+        if !(0..=MAX_THREATS_PAGE_OFFSET).contains(&offset) {
             return Err(CoreError::invalid_params(format!(
                 "'offset' must be between 0 and {MAX_THREATS_PAGE_OFFSET}."
             )));
@@ -593,20 +601,22 @@ impl ThreatService {
         threat_id: Option<i64>,
     ) -> Result<ThreatDetectionPage, CoreError> {
         let limit = limit.unwrap_or(DEFAULT_THREATS_PAGE_LIMIT);
-        if limit == 0 || limit > MAX_THREATS_PAGE_LIMIT {
+        if !(1..=MAX_THREATS_PAGE_LIMIT).contains(&limit) {
             return Err(CoreError::invalid_params(format!(
                 "'limit' must be between 1 and {MAX_THREATS_PAGE_LIMIT}."
             )));
         }
         let offset = offset.unwrap_or(0);
-        if offset < 0 || offset > MAX_THREATS_PAGE_OFFSET {
+        if !(0..=MAX_THREATS_PAGE_OFFSET).contains(&offset) {
             return Err(CoreError::invalid_params(format!(
                 "'offset' must be between 0 and {MAX_THREATS_PAGE_OFFSET}."
             )));
         }
         if let Some(id) = threat_id {
             if id <= 0 {
-                return Err(CoreError::invalid_params("'threatId' must be a positive integer."));
+                return Err(CoreError::invalid_params(
+                    "'threatId' must be a positive integer.",
+                ));
             }
         }
         let store = self.store.as_ref().ok_or_else(storage_unavailable)?;
@@ -628,7 +638,10 @@ impl ThreatService {
     /// Stops any running refresh worker (call after the shutdown flag is set).
     pub fn shutdown(&self) {
         let handle = {
-            let mut worker = self.worker.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+            let mut worker = self
+                .worker
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
             worker.take()
         };
         if let Some(handle) = handle {

@@ -17,13 +17,23 @@ public sealed partial class MainWindow : Window
     private readonly ScanPage _scanPage;
     private readonly ThreatCenterPage _threatCenterPage;
     private readonly SmartProtectionPage _smartProtectionPage;
+    private readonly EmergencyCleanupPage _emergencyCleanupPage;
+    private readonly ApplicationRecoveryPage _applicationRecoveryPage;
+    private readonly StartupIsolationPage _startupIsolationPage;
     private readonly ActionCenterPage _actionCenterPage;
+    private readonly HistoryPage _historyPage;
+    private readonly ReportsPage _reportsPage;
     private readonly UpdatesPage _updatesPage;
     private readonly SettingsPage _settingsPage;
     private readonly ScanStore _scanStore;
     private readonly ThreatCenterViewModel _threatCenterViewModel;
     private readonly SmartProtectionViewModel _smartProtectionViewModel;
+    private readonly EmergencyCleanupViewModel _emergencyCleanupViewModel;
+    private readonly ApplicationRecoveryViewModel _applicationRecoveryViewModel;
+    private readonly StartupIsolationViewModel _startupIsolationViewModel;
     private readonly ActionCenterViewModel _actionCenterViewModel;
+    private readonly HistoryViewModel _historyViewModel;
+    private readonly ReportsViewModel _reportsViewModel;
 
     public MainWindow(ICoreClient coreClient)
     {
@@ -40,7 +50,12 @@ public sealed partial class MainWindow : Window
         var scanViewModel = new ScanViewModel(_scanStore, coreClient, DispatcherQueue);
         _threatCenterViewModel = new ThreatCenterViewModel(coreClient, DispatcherQueue);
         _smartProtectionViewModel = new SmartProtectionViewModel(coreClient, defenderStore, DispatcherQueue);
+        _emergencyCleanupViewModel = new EmergencyCleanupViewModel(coreClient, DispatcherQueue);
+        _applicationRecoveryViewModel = new ApplicationRecoveryViewModel(coreClient, DispatcherQueue);
+        _startupIsolationViewModel = new StartupIsolationViewModel(coreClient, DispatcherQueue);
         _actionCenterViewModel = new ActionCenterViewModel(coreClient, DispatcherQueue);
+        _historyViewModel = new HistoryViewModel(coreClient, DispatcherQueue);
+        _reportsViewModel = new ReportsViewModel(coreClient, DispatcherQueue);
         var updatesViewModel = new UpdatesViewModel(defenderStore, DispatcherQueue);
         var settingsViewModel = new SettingsViewModel(coreClient, themeService);
         _dashboardPage = new DashboardPage(dashboardViewModel);
@@ -49,9 +64,17 @@ public sealed partial class MainWindow : Window
         _threatCenterPage = new ThreatCenterPage(_threatCenterViewModel);
         _smartProtectionPage = new SmartProtectionPage(_smartProtectionViewModel);
         _smartProtectionPage.NavigateRequested = NavigateTo;
+        _emergencyCleanupPage = new EmergencyCleanupPage(_emergencyCleanupViewModel);
+        _emergencyCleanupPage.NavigateRequested = NavigateTo;
+        _applicationRecoveryPage = new ApplicationRecoveryPage(_applicationRecoveryViewModel);
+        _applicationRecoveryPage.NavigateRequested = NavigateTo;
+        _startupIsolationPage = new StartupIsolationPage(_startupIsolationViewModel);
         _actionCenterPage = new ActionCenterPage(_actionCenterViewModel);
+        _historyPage = new HistoryPage(_historyViewModel);
+        _reportsPage = new ReportsPage(_reportsViewModel);
         _updatesPage = new UpdatesPage(updatesViewModel);
         _settingsPage = new SettingsPage(settingsViewModel);
+        _settingsPage.NavigateRequested = NavigateTo;
 
         NavView.SelectedItem = DashboardItem;
         ContentFrame.Content = _dashboardPage;
@@ -62,7 +85,12 @@ public sealed partial class MainWindow : Window
             _scanStore.Dispose();
             _threatCenterViewModel.Dispose();
             _smartProtectionViewModel.Dispose();
+            _emergencyCleanupViewModel.Dispose();
+            _applicationRecoveryViewModel.Dispose();
+            _startupIsolationViewModel.Dispose();
             _actionCenterViewModel.Dispose();
+            _historyViewModel.Dispose();
+            _reportsViewModel.Dispose();
             defenderStore.Dispose();
         };
     }
@@ -131,8 +159,23 @@ public sealed partial class MainWindow : Window
             case "smart":
                 ContentFrame.Content = _smartProtectionPage;
                 break;
+            case "emergency":
+                ContentFrame.Content = _emergencyCleanupPage;
+                break;
+            case "recovery":
+                ContentFrame.Content = _applicationRecoveryPage;
+                break;
+            case "startup":
+                ContentFrame.Content = _startupIsolationPage;
+                break;
             case "actions":
                 ContentFrame.Content = _actionCenterPage;
+                break;
+            case "history":
+                ContentFrame.Content = _historyPage;
+                break;
+            case "reports":
+                ContentFrame.Content = _reportsPage;
                 break;
             case "updates":
                 ContentFrame.Content = _updatesPage;

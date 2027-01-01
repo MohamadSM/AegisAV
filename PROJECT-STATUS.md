@@ -1,78 +1,101 @@
 # AegisAV — Project Status
 
 > Recovery/progress file for autonomous development. Read this first in any new session.
-> Last updated: 2027-01-01 (Session 2: Phase 6 + Phase 7 + Action Center foundation delivered)
+> Last updated: 2027-01-01 (Session 2 continued: Phases 8–14 complete, Release Candidate 1.0.0-rc.1 packaged)
 
 ## Quick facts
 
-- Workspace: `G:\PYTHON\PYTHON\AegisAV` (Windows 11, standard user `MohamadSM`, no admin).
-- Stack: WinUI 3 (C#/.NET 10, Windows App SDK 1.7) + Rust Core (`aegis-core`, GNU toolchain 1.99.1 + rust-lld) + NDJSON IPC (protocol v5) + SQLite (`rusqlite` bundled, schema v3: `scan_runs`, `threat_snapshot_meta`, `threats`, `threat_detections`, `actions`).
-- Build: `powershell -NoProfile -ExecutionPolicy Bypass -File scripts\build.ps1` (0 warnings / 0 errors baseline).
-- Tests: `cargo test` from repo root — **146 tests** (125 unit + 21 integration) passing, zero warnings.
-- Core/App version: `0.7.0` (SemVer aligned with phase; see `CHANGELOG.md`).
-- Git: local repo initialized on `main`; first commit `e5779d5` (Phase 5 baseline). Repo-local identity `MohamadSM <242466135+MohamadSM@users.noreply.github.com>`. No GitHub remote yet.
-- Live UAC / real Defender scan / real cancel / real signature update / remediation: **NOT run** — require explicit user approval per action. Threat Center refresh WAS verified live read-only.
+- Workspace: `G:\PYTHON\PYTHON\AegisAV` (Windows 11, standard user, no admin).
+- Stack: WinUI 3 (C#/.NET 10, Windows App SDK 1.7) + Rust Core (`aegis-core`, GNU toolchain 1.99.1 + rust-lld locally; MSVC on CI) + NDJSON IPC (**protocol v7**, 25 allowlisted methods) + SQLite (`rusqlite` bundled, WAL, **schema v4**: `scan_runs`, `threat_snapshot_meta`, `threats`, `threat_detections`, `actions`, `startup_isolations`).
+- Version: **1.0.0-rc.1** (`src/aegis-core/Cargo.toml`, `src/AegisAV.App/AegisAV.App.csproj`; `scripts/build-release.ps1` enforces they match).
+- Build: `powershell -NoProfile -ExecutionPolicy Bypass -File scripts\build.ps1` → **0 warnings / 0 errors** (Debug and Release).
+- Package: `scripts\build-release.ps1` → `artifacts\AegisAV-1.0.0-rc.1-win-x64.zip` + `.sha256` (11.9 MB, 59 files; extracted and smoke-tested — app launches, Core connects, Settings/Reports show 1.0.0-rc.1 / protocol 7). Rebuild the package after any further code/doc change; hash changes per build.
+- Rust checks: `cargo fmt --all -- --check` clean; `cargo clippy --manifest-path src/aegis-core/Cargo.toml --all-targets -- -D warnings` clean; **175 tests passing** (151 unit + 24 integration), zero warnings.
+- Git: local repo on `main`; commits `e5779d5` (Phase 5 baseline), `5ad083c` (Phases 6/7/13-base), plus the Phase 8–14 RC commit. Repo-local identity `MohamadSM <242466135+MohamadSM@users.noreply.github.com>`.
+- GitHub: repository `MohamadSM/AegisAV` created **private** and pushed; CI workflow status tracked in the GitHub section below. Public visibility requires owner approval.
+- Live UAC / real Defender scan / real cancel / real signature update / real startup isolate-restore: **NOT run** — require explicit owner approval per action. Threat Center refresh WAS verified live read-only.
 
 ## Phase status
 
 | Phase | Scope | Status | Notes |
 |---|---|---|---|
 | 0 | Environment inspection | Done | GNU toolchain, standard user, Defender data volume |
-| 1 | Foundation: WinUI shell, Rust Core, IPC, themes, settings | Done | Protocol history v0/v1 |
-| 2 | GitHub and documentation | **In progress** | Local git + docs; remote (private), CI, release workflow, screenshots, templates next |
-| 3 | GitHub profile | **In progress** | Prepare locally; publish only after user approval |
+| 1 | Foundation: WinUI shell, Rust Core, IPC, themes, settings | Done | Protocol v0/v1 |
+| 2 | GitHub and documentation | Done (private repo + CI/CD); public release awaits approval | README, docs, CHANGELOG, PROJECT-STATUS, .github workflows/templates, dependabot, build-release packaging |
+| 3 | GitHub profile | Prepared locally; publishing awaits approval | Profile README + pinned-repo suggestions in `G:\PYTHON\PYTHON\github-profile` |
 | 4 | Defender integration (read-only overview) | Done | IPC v2, Protection/Updates pages |
-| 5 | Scan Manager | Implemented; automated tests + read-only UI; live UAC/scan test pending approval | 101 tests at close |
-| 6 | Threat Center | **Done** (live-verified read-only) | Real Defender store: 1,232 rows → 61 unique threats, 2,479 detections; query 221 s–3 m 41 s; 900 s timeout |
-| 7 | Smart Protection | **Implemented** (automated tests + read-only UI verified); live UAC/update pending approval | Health assessment 90/100 on real data; verified signature update orchestration + verification |
-| 8 | Emergency Cleanup | Next | Incident state machine, high-volume handling, unresolved threat analysis |
-| 9 | Application Recovery | Planned | Affected-file → app mapping, integrity check, consented repair, verification |
-| 10 | Startup Isolation | Planned | Startup inventory, snapshot, selective isolation, exact restoration |
-| 11 | Notification Manager | Planned | Event correlation, dedup, current-file verification |
-| 12 | Defender Stability Manager | Planned | Bounded queues, virtualization, resource limits, crash resilience, perf metrics |
-| 13 | Action Center | **Foundation done** | SQLite `actions` + `actions.list` + ActionCenterPage + scan/update hooks; reversal flows arrive with their phases |
-| 14 | Settings, Reports, packaging, audit, release | Planned | Reports export, portable release, CI/CD, security audit, RC |
+| 5 | Scan Manager | Implemented + automated tests + read-only UI; live UAC/scan/cancel pending approval | IPC v3; 15 s helper grace, 90 s warning, 60 s cancel timeout, 900 s threat timeout elsewhere |
+| 6 | Threat Center | Done (live-verified read-only) | 1,232 rows → 61 unique threats, 2,479 detections; query 221 s–3 m 41 s; 10 executed; 841 detections `ActionSuccess=false` |
+| 7 | Smart Protection | Implemented + automated tests + read-only UI verified; live UAC/update pending approval | Health 90/100 "Needs attention" on real data; consented `update-signatures` helper + verification |
+| 8 | Emergency Cleanup | Done (backend + UI + tests + live read-only UI check) | Incident levels, 5 signals, guided steps only, unresolved threats ≤50, high-volume note |
+| 9 | Application Recovery | Done read-only/guided (no automatic repair by design) | 415 installed apps scanned live; affected-file → app mapping; file metadata check |
+| 10 | Startup Isolation | Done user-scope (HKLM/machine read-only) | Live read-only UI check: 31 entries (23 user-level, 0 isolated); disable/restore with backups, consent, actions, rollback/conflict; tested with fake backend + read-only HKCU read |
+| 11 | Notification Manager | Done as in-app History & Alerts feed | Live check: 234 items, current-file verification present/missing; no desktop toasts |
+| 12 | Defender Stability Manager | Done | Bounds/timeouts/caches/paging/WAL documented in ARCHITECTURE.md |
+| 13 | Action Center | Done | `actions` table + `actions.list` + UI; scan start/cancel, update.signatures, startup.disable/restore recorded |
+| 14 | Settings, Reports, packaging, audit, release | Done (RC) | Diagnostics, Markdown/JSON reports, Settings About/data card, portable zip, CI/CD, license audit, 1.0.0-rc.1 |
 
-## Implemented capabilities
+## Implemented capabilities (1.0.0-rc.1)
 
-- **Dashboard / Protection / Updates / Settings** (read-only Defender overview IPC v2 semantics, 5 s cache, single-flight, themes).
-- **Scan Manager (Phase 5)**: read-only event-log monitoring (own/external/scheduled/paused), consented UAC helper for Quick/Full start + best-effort cancel, SQLite scan history paging, honest notices/timeouts, no percentage.
-- **Threat Center (Phase 6)**: cached snapshot + background refresh (`MSFT_MpThreat`/`MSFT_MpThreatDetection`, 900 s timeout, 64 MiB cap), tolerant/flattening parser, dedupe by ThreatID/DetectionID, SQLite v2 tables, `threats.get_overview/refresh/list/list_detections` + `threats.status`, ThreatCenterPage with summary tiles, only-active filter, paged lists, per-threat drill-down, raw IDs + conservative labels, Windows Security guidance.
-- **Smart Protection (Phase 7)**: `smart.get_health` (7 weighted factors → score/band, recommendations, unresolved threats, unknown-not-healthy), `smart.get_update_status`, `smart.update_signatures {consent:true}` (UAC helper action `update-signatures` running fixed `Update-MpSignature` script, 180 s timeout, exit code 15), before/after signature verification, `smart.update_status` events, SmartProtectionPage with consent dialog.
-- **Action Center (Phase 13 foundation)**: `actions` table, `ActionLog`, `actions.list`, ActionCenterPage; scan start/cancel and signature-update actions recorded (`pending`/`succeeded`/`failed`/`declined`, outcome, error code, reversible, undo info).
+- **Pages (13):** Dashboard, Protection, Smart Protection, Scan, Threat Center, Emergency Cleanup, Application Recovery, Startup Isolation, Action Center, History & Alerts, Updates, Reports, Settings.
+- **Core modules:** defender (overview), scan (event monitor, state machine, elevation helper incl. `update-signatures`), threats (snapshot/refresh/paging), actions (action log), smart (health + update orchestration), emergency, startup (registry FFI + backups), recovery (installed-app mapping), notifications (feed + file verification), diagnostics, reports (markdown/json), settings, storage (SQLite v4), system, ipc.
+- **IPC v7 methods (25):** `system.health`, `system.shutdown`, `system.get_diagnostics`, `defender.get_overview`, `settings.get`, `settings.set_theme`, `scan.get_status`, `scan.start`, `scan.cancel`, `scan.get_history`, `threats.get_overview`, `threats.refresh`, `threats.list`, `threats.list_detections`, `actions.list`, `smart.get_health`, `smart.get_update_status`, `smart.update_signatures`, `emergency.get_status`, `startup.list`, `startup.disable`, `startup.restore`, `recovery.get_overview`, `notifications.get_feed`, `reports.generate`. Events: `core.ready`, `scan.status`, `threats.status`, `smart.update_status`.
+- **Error codes added:** `not_supported`, `conflict`.
 
-## Live verification results (2026-12-31 / 2027-01-01)
+## Live verification results (2027-01-01, read-only)
 
-- **Threat refresh (real, read-only)**: completed in 221 s and 3 m 41 s on different runs; 1,232 raw threat rows → **61 unique threats**; 2,479 detections; 0 active; 10 executed; 841 detections with `ActionSuccess=false`. Persistent snapshot stored in a temp data dir; UI verified via QA copy (Threat Center loaded snapshot, Smart Protection 90/100 "Needs attention", Action Center empty).
-- **Bugs found live and fixed**: PowerShell `Get-Resources` produced nested arrays → flat arrays in script + parser flattens nested arrays defensively; duplicate ThreatID rows → parser dedupes and merges resources, detections dedupe by uppercase DetectionID, SQLite uses `INSERT OR REPLACE`; timeout raised 420 → 900 s after measuring provider latency.
-- **UI verification without stealing focus**: off-screen `PrintWindow` captures + UI Automation selection were used while the user worked in VS Code (no mouse/keyboard stealing).
+- Threat refresh (real, read-only): 61 unique threats / 2,479 detections, 0 active, 10 executed, 841 failed detections; UI loaded snapshot, Smart Protection 90/100 "Needs attention", Emergency Cleanup "Elevated", History & Alerts 234 items with current-file verification, Application Recovery 415 apps scanned / 0 affected files (no unresolved active/failed-resource files), Startup Isolation 31 entries (23 user-level), Reports Markdown generated (3,578 chars), Settings About shows App/Core 1.0.0-rc.1 + protocol 7.
+- Release artifact extracted and launched: Settings/Reports captured with version 1.0.0-rc.1; Core protocol 7; clean close (0 leftover processes).
+- UI verification technique: off-screen `PrintWindow` + UI Automation selection (does not steal focus/mouse); screenshots in `docs/images/` are real captures from the Release build with personal paths excluded (Startup Isolation and History & Alerts screens intentionally not published because they contain local usernames/paths).
 
 ## Test status
 
-- Rust: **146 passing** (125 unit + 21 integration), zero warnings. (`cargo test`)
-- WinUI: build 0 warnings / 0 errors (`scripts/build.ps1` or `dotnet build`).
-- Integration tests never call valid `scan.start`, `scan.cancel`, `smart.update_signatures`, or the elevated helper with valid actions (invalid params only; helper invalid args exit 20). Live checks gated by `AEGIS_REQUIRE_LIVE_DEFENDER=1`.
+- Rust: **175 passing** (151 unit + 24 integration), zero warnings. `cargo fmt --check` and `cargo clippy --all-targets -- -D warnings` clean.
+- WinUI: Debug and Release builds 0 warnings / 0 errors.
+- Integration tests never call valid `scan.start`, `scan.cancel`, `smart.update_signatures`, `startup.disable`, `startup.restore`, or the elevated helper with valid actions (invalid params only; helper invalid args exit 20). Live checks gated by `AEGIS_REQUIRE_LIVE_DEFENDER=1`.
+- Automated C# tests: none (documented limitation).
 - Live-sensitive operations never run automatically.
 
 ## Known issues / notes
 
-- Live UAC elevation + `MpCmdRun.exe` elevated behavior + `ShellExecuteEx` cross-elevation handle + `Update-MpSignature` elevated behavior remain unverified pending user approval (design doc §13.4 + Phase 7 update flow).
-- Defender threat provider latency is highly variable (221 s–505 s observed for full snapshot); always background + cached + 900 s timeout.
+- Live UAC elevation + `MpCmdRun.exe` elevated behavior + `Update-MpSignature` elevated behavior + real user-scope startup isolate/restore round-trip remain unverified pending owner approval.
+- Defender threat provider latency variable (221 s–505 s observed); background refresh + cache + 900 s timeout.
 - Action rows stay `pending` if Core crashes mid-operation (honest; no silent rewrite).
-- App is unpackaged/framework-dependent; portable ZIP release planned; MSIX needs signing certificate (document).
+- Application Recovery and Emergency Cleanup are guidance/analysis only; no automatic repair/cleanup. Machine-scope startup entries read-only. No desktop toasts, no MSIX, no offline/custom scans.
+- App unpackaged/framework-dependent on .NET 10 Desktop Runtime + Windows App Runtime 1.7.
 - GitHub CLI keyring handle shows `mohamadsm313m-prog` but API identity is `MohamadSM` (id 242466135); token scopes: gist, read:org, repo, workflow (no `user`).
-- Existing GitHub repos: QuickLook (fork), segah (fork), CoinHuntAR, NeonShooter (public), vexar (private — never make public without permission). No profile README repo.
+- Existing GitHub repos: QuickLook (fork), segah (fork), CoinHuntAR, NeonShooter (public), vexar (private — never make public without permission). No profile README repo yet.
 
-## Security gates (require explicit user approval)
+## Architecture decisions (durable)
 
-- Real Defender scan start/cancel, UAC elevation, real signature update, remediation/quarantine/removal, Defender/Windows security settings changes, destructive ops.
-- Making the first public release (visibility change) and publishing GitHub profile content — report and get approval first.
+- Defender access only through fixed compile-time read-only PowerShell scripts or fixed `MpCmdRun.exe`/`Update-MpSignature` helper actions; no user input interpolated; stdout protocol-only, logs stderr.
+- Elevation only via `ShellExecuteExW("runas")` on `aegis-core.exe --elevated-scan <action>` after UI confirm dialog + literal `consent: true`.
+- Startup Isolation operates in Core with direct `advapi32` registry FFI behind `StartupBackend` trait (fake in tests); user-scope only; backups under `<data>/startup-backup/`; rollback on DB failure; restore refuses `conflict` instead of overwriting.
+- Threat snapshot dedupes ThreatID/DetectionID and flattens nested resource arrays; SQLite `INSERT OR REPLACE`.
+- Reports/diagnostics/notifications are local-only; reports generated in memory and saved only via user picker.
+- Settings About card displays app version from `AssemblyInformationalVersion` (`IncludeSourceRevisionInInformationalVersion=false`) and Core version/DB size from `system.get_diagnostics`.
+- CI uses MSVC Rust toolchain on windows-latest (`.cargo/config.toml` GNU-specific linker flags are target-scoped); local dev uses GNU toolchain + rust-lld; `build.ps1` falls back to PATH cargo when GNU toolchain absent.
+- Release packaging: `scripts/build-release.ps1` (version consistency check, Release build, portable stage, zip + `.sha256` via .NET SHA256 — `Get-FileHash` is unavailable in this machine's PowerShell host).
+- WinUI XAML gotchas: property elements before content children; silent XAML compiler crash on `TextBox` direct `VerticalScrollBarVisibility`/`HorizontalScrollBarVisibility` (use `ScrollViewer.*` attached properties); silent exit 1 on C# compile errors.
+
+## GitHub status
+
+- Repo: `MohamadSM/AegisAV` — created private via `gh` on 2027-01-01; description/topics set; `main` pushed.
+- Workflows: `.github/workflows/ci.yml` (windows-latest: cargo fmt/clippy/test/audit, NuGet vulnerability check, Release dotnet build), `.github/workflows/release.yml` (tags `v*` or manual: verify tag/version, tests, build-release.ps1, checksum verify, GitHub Release with zip + sha256 + CHANGELOG notes, `--prerelease` for hyphenated versions).
+- Templates: bug report, feature request (non-blank issues, private vuln report link), PR template, dependabot (cargo, nuget, actions).
+- CI run results: see "Next steps" — to be filled in after first push run.
+
+## Security gates (require explicit owner approval)
+
+- Real Defender scan start/cancel, UAC elevation, real signature update, real startup isolate/restore (any real system mutation), remediation/quarantine/removal, Defender/Windows security settings changes, destructive ops.
+- Making `MohamadSM/AegisAV` public, pushing tag `v1.0.0-rc.1` / creating the first public GitHub Release.
+- Publishing GitHub profile README/pinned repos.
 - Never make existing private repos (`vexar`) public without permission; never delete other repos' data.
 
 ## Next steps
 
-1. Phase 8 — Emergency Cleanup (incident state machine + high-volume handling + unresolved threat analysis, building on SmartHealth/unresolved query).
-2. Phase 9 — Application Recovery (affected-file → app mapping, integrity check, consented repair/verification).
-3. Phase 10 — Startup Isolation (inventory/snapshot/consent-based isolation/exact restore; user-level first, HKLM via approved helper design).
-4. Phase 11 — Notification Manager; Phase 12 — Stability Manager; Phase 14 — Settings/Reports/packaging/release.
-5. GitHub: private repo create + push, CI workflow (fmt/clippy/test/build/audit), release workflow, issue/PR templates, milestones/issues, screenshots, profile README (local), SECURITY/CONTRIBUTING/CODE_OF_CONDUCT at root; report before making public/publishing profile.
+1. Fill in GitHub CI run result after first push; fix any CI failures and push again.
+2. Create milestones (1.0.0 Stable, Post-1.0) and issues for deferred items (live verification checklist, Offline Scan, custom-path scans, pause/resume, machine-scope startup isolation, automatic app repair with verified sources, desktop notifications, MSIX packaging, C# tests).
+3. Rebuild release package after final doc edits so packaged README/CHANGELOG are current; record final SHA-256.
+4. Await owner approval for: (a) live UAC/scan/cancel/signature-update + startup isolate/restore tests, (b) making repo public + first release, (c) publishing profile.
+5. After approvals and live verification: tag `v1.0.0` (release workflow produces Stable release), publish profile, final report.

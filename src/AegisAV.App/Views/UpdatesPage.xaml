@@ -122,12 +122,12 @@
                         <TextBlock
                             Foreground="{ThemeResource TextFillColorSecondaryBrush}"
                             Style="{StaticResource BodyTextBlockStyle}"
-                            Text="Microsoft Defender updates security intelligence automatically through its own update mechanism and Windows Update. AegisAV does not run a competing updater in this phase."
+                            Text="Microsoft Defender updates security intelligence automatically through its own update mechanism and Windows Update. AegisAV does not run a competing updater."
                             TextWrapping="Wrap" />
                         <TextBlock
                             Foreground="{ThemeResource TextFillColorSecondaryBrush}"
                             Style="{StaticResource CaptionTextBlockStyle}"
-                            Text="This page reports the freshness and version state that Defender itself reports. Update results and errors will appear here with the update orchestration phase."
+                            Text="This page reports the freshness and version state that Defender itself reports. To update security intelligence on demand, use Smart Protection: AegisAV asks for your confirmation, then runs Windows Defender's own update mechanism and records the outcome in Action Center."
                             TextWrapping="Wrap" />
                     </StackPanel>
                 </Border>

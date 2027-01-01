@@ -1,4 +1,5 @@
 using System.ComponentModel;
+using System.Reflection;
 using System.Runtime.CompilerServices;
 using AegisAV.App.Services;
 using AegisAV.Contracts.Ipc;
@@ -14,6 +15,7 @@ public sealed class SettingsViewModel : INotifyPropertyChanged
     private bool _hasError;
     private string _errorMessage = string.Empty;
     private AppTheme _currentTheme = AppTheme.System;
+    private string _coreInfo = "Core information is not available yet.";
 
     public SettingsViewModel(ICoreClient coreClient, ThemeService themeService)
     {
@@ -26,6 +28,16 @@ public sealed class SettingsViewModel : INotifyPropertyChanged
     public AppTheme CurrentTheme => _currentTheme;
     public bool HasError { get => _hasError; private set => SetProperty(ref _hasError, value); }
     public string ErrorMessage { get => _errorMessage; private set => SetProperty(ref _errorMessage, value); }
+    public string AppVersionText { get; } = "App version " + ReadAppVersion();
+    public string CoreInfo { get => _coreInfo; private set => SetProperty(ref _coreInfo, value); }
+
+    private static string ReadAppVersion()
+    {
+        var assembly = typeof(SettingsViewModel).Assembly;
+        var informational = assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion;
+        if (!string.IsNullOrWhiteSpace(informational)) return informational;
+        return assembly.GetName().Version?.ToString(3) ?? "unknown";
+    }
 
     public async Task LoadAsync()
     {
@@ -54,6 +66,22 @@ public sealed class SettingsViewModel : INotifyPropertyChanged
         {
             HasError = true;
             ErrorMessage = "Could not load settings: " + ex.Message;
+        }
+
+        await LoadCoreInfoAsync();
+    }
+
+    private async Task LoadCoreInfoAsync()
+    {
+        try
+        {
+            var diag = await _coreClient.GetDiagnosticsAsync();
+            var dbSize = diag.DatabaseSizeBytes is ulong size ? $"{size} bytes" : "size unknown";
+            CoreInfo = $"Core {diag.CoreVersion} · protocol {diag.ProtocolVersion} · local database {dbSize}";
+        }
+        catch (Exception)
+        {
+            CoreInfo = "Core information is not available right now.";
         }
     }
 

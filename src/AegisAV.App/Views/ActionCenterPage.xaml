@@ -111,7 +111,7 @@
                     <TextBlock
                         Foreground="{ThemeResource TextFillColorSecondaryBrush}"
                         Style="{StaticResource BodyTextBlockStyle}"
-                        Text="Every sensitive operation AegisAV initiates (starting or cancelling a scan, updating signatures, and in later phases startup isolation and application repair) is recorded here with its honest outcome: succeeded, failed, declined at the UAC prompt, or still pending."
+                        Text="Every sensitive operation AegisAV initiates (starting or cancelling a scan, updating signatures, isolating or restoring a startup entry) is recorded here with its honest outcome: succeeded, failed, declined at the UAC prompt, or still pending. Guided-only steps such as application repair are never executed by AegisAV, so they are not recorded as actions."
                         TextWrapping="Wrap" />
                     <TextBlock
                         Foreground="{ThemeResource TextFillColorSecondaryBrush}"

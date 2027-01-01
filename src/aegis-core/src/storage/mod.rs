@@ -4,9 +4,11 @@ use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
 use rusqlite::{params, Connection, OptionalExtension};
+use serde::Serialize;
 
 use crate::actions::types::{ActionRecord, ActionStatus};
 use crate::scan::types::{RecordStatus, ScanRecord, ScanSource, ScanType};
+use crate::startup::types::StartupIsolation;
 use crate::system::now_unix_ms;
 use crate::threats::types::{
     ThreatDetectionRecord, ThreatRecord, ThreatSeverity, ThreatSummary, UnresolvedThreat,
@@ -91,17 +93,29 @@ impl ScanRecordDraft {
     }
 }
 
-/// SQLite-backed scan history that survives event-log rotation and Core restarts.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StorageCounts {
+    pub scan_runs: i64,
+    pub threats: i64,
+    pub threat_detections: i64,
+    pub actions: i64,
+    pub active_startup_isolations: i64,
+}
+
+/// SQLite-backed local store (scan history, threat snapshot, actions, startup isolations).
 pub struct ScanHistoryStore {
     conn: Mutex<Connection>,
+    path: Option<PathBuf>,
 }
 
 impl ScanHistoryStore {
     /// Opens (and migrates) the default database at `%LOCALAPPDATA%\AegisAV\aegis.db`
     /// or under `AEGIS_DATA_DIR` when set.
     pub fn open_default() -> Result<Self, StorageError> {
-        let dir = default_data_dir()
-            .ok_or_else(|| StorageError::Unavailable("Data directory is not available.".to_string()))?;
+        let dir = default_data_dir().ok_or_else(|| {
+            StorageError::Unavailable("Data directory is not available.".to_string())
+        })?;
         Self::open_in_dir(&dir)
     }
 
@@ -117,18 +131,44 @@ impl ScanHistoryStore {
 
     pub fn open(path: &Path) -> Result<Self, StorageError> {
         let conn = Connection::open(path)?;
-        Self::from_connection(conn)
+        Self::from_connection(conn, Some(path.to_path_buf()))
     }
 
-    fn from_connection(conn: Connection) -> Result<Self, StorageError> {
+    fn from_connection(conn: Connection, path: Option<PathBuf>) -> Result<Self, StorageError> {
         conn.busy_timeout(std::time::Duration::from_millis(3000))?;
-        let _: String = conn.query_row("PRAGMA journal_mode = WAL", [], |row| row.get(0)).unwrap_or_else(|_| "memory".to_string());
+        let _: String = conn
+            .query_row("PRAGMA journal_mode = WAL", [], |row| row.get(0))
+            .unwrap_or_else(|_| "memory".to_string());
         conn.execute_batch("PRAGMA foreign_keys = ON;")?;
         let store = Self {
             conn: Mutex::new(conn),
+            path,
         };
         store.migrate()?;
         Ok(store)
+    }
+
+    pub fn database_size_bytes(&self) -> Option<u64> {
+        self.path
+            .as_ref()
+            .and_then(|path| fs::metadata(path).ok())
+            .map(|meta| meta.len())
+    }
+
+    pub fn counts(&self) -> Result<StorageCounts, StorageError> {
+        let conn = self.lock()?;
+        let count = |sql: &str| -> Result<i64, StorageError> {
+            Ok(conn.query_row(sql, [], |row| row.get(0))?)
+        };
+        Ok(StorageCounts {
+            scan_runs: count("SELECT COUNT(*) FROM scan_runs")?,
+            threats: count("SELECT COUNT(*) FROM threats")?,
+            threat_detections: count("SELECT COUNT(*) FROM threat_detections")?,
+            actions: count("SELECT COUNT(*) FROM actions")?,
+            active_startup_isolations: count(
+                "SELECT COUNT(*) FROM startup_isolations WHERE restored_at_unix_ms IS NULL",
+            )?,
+        })
     }
 
     fn migrate(&self) -> Result<(), StorageError> {
@@ -140,7 +180,9 @@ impl ScanHistoryStore {
             );",
         )?;
         let current: Option<i64> = conn
-            .query_row("SELECT MAX(version) FROM schema_migrations", [], |row| row.get(0))
+            .query_row("SELECT MAX(version) FROM schema_migrations", [], |row| {
+                row.get(0)
+            })
             .optional()?
             .flatten();
         let current = current.unwrap_or(0);
@@ -247,13 +289,35 @@ impl ScanHistoryStore {
             )?;
             tx.commit()?;
         }
+        if current < 4 {
+            let tx = conn.unchecked_transaction()?;
+            tx.execute_batch(
+                "CREATE TABLE IF NOT EXISTS startup_isolations (
+                    id                  TEXT PRIMARY KEY,
+                    location            TEXT NOT NULL,
+                    name                TEXT NOT NULL,
+                    command             TEXT NOT NULL,
+                    backup_kind         INTEGER,
+                    backup_path         TEXT,
+                    original_path       TEXT,
+                    isolated_at_unix_ms INTEGER NOT NULL,
+                    restored_at_unix_ms INTEGER
+                );
+                CREATE INDEX IF NOT EXISTS idx_startup_isolations_active ON startup_isolations(restored_at_unix_ms);",
+            )?;
+            tx.execute(
+                "INSERT INTO schema_migrations (version, applied_at_unix_ms) VALUES (4, ?1)",
+                params![now_unix_ms() as i64],
+            )?;
+            tx.commit()?;
+        }
         Ok(())
     }
 
     fn lock(&self) -> Result<std::sync::MutexGuard<'_, Connection>, StorageError> {
-        self.conn
-            .lock()
-            .map_err(|_| StorageError::Sqlite("Scan history database lock was poisoned.".to_string()))
+        self.conn.lock().map_err(|_| {
+            StorageError::Sqlite("Scan history database lock was poisoned.".to_string())
+        })
     }
 
     /// Inserts a record, or merges into the existing row for the same Scan ID.
@@ -357,13 +421,17 @@ impl ScanHistoryStore {
         let fetch_limit = (limit + 1) as i64;
         let mut rows = Vec::new();
         if let Some(before) = before_id {
-            let mut stmt = conn.prepare(&format!("{SELECT_COLUMNS} WHERE status != 'running' AND id < ?1 ORDER BY id DESC LIMIT ?2"))?;
+            let mut stmt = conn.prepare(&format!(
+                "{SELECT_COLUMNS} WHERE status != 'running' AND id < ?1 ORDER BY id DESC LIMIT ?2"
+            ))?;
             let mapped = stmt.query_map(params![before, fetch_limit], map_record)?;
             for row in mapped {
                 rows.push(row?);
             }
         } else {
-            let mut stmt = conn.prepare(&format!("{SELECT_COLUMNS} WHERE status != 'running' ORDER BY id DESC LIMIT ?1"))?;
+            let mut stmt = conn.prepare(&format!(
+                "{SELECT_COLUMNS} WHERE status != 'running' ORDER BY id DESC LIMIT ?1"
+            ))?;
             let mapped = stmt.query_map(params![fetch_limit], map_record)?;
             for row in mapped {
                 rows.push(row?);
@@ -437,7 +505,8 @@ impl ScanHistoryStore {
                  VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
             )?;
             for threat in threats {
-                let resources = serde_json::to_string(&threat.resources).unwrap_or_else(|_| "[]".to_string());
+                let resources =
+                    serde_json::to_string(&threat.resources).unwrap_or_else(|_| "[]".to_string());
                 stmt.execute(params![
                     threat.threat_id,
                     threat.threat_name,
@@ -461,7 +530,8 @@ impl ScanHistoryStore {
                 ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16)",
             )?;
             for detection in detections {
-                let resources = serde_json::to_string(&detection.resources).unwrap_or_else(|_| "[]".to_string());
+                let resources = serde_json::to_string(&detection.resources)
+                    .unwrap_or_else(|_| "[]".to_string());
                 stmt.execute(params![
                     detection.detection_id,
                     detection.threat_id,
@@ -546,7 +616,11 @@ impl ScanHistoryStore {
         only_active: bool,
     ) -> Result<(Vec<ThreatRecord>, i64), StorageError> {
         let conn = self.lock()?;
-        let where_clause = if only_active { "WHERE is_active = 1" } else { "" };
+        let where_clause = if only_active {
+            "WHERE is_active = 1"
+        } else {
+            ""
+        };
         let total: i64 = conn.query_row(
             &format!("SELECT COUNT(*) FROM threats {where_clause}"),
             [],
@@ -597,7 +671,9 @@ impl ScanHistoryStore {
                 params![id],
                 |row| row.get(0),
             )?,
-            None => conn.query_row("SELECT COUNT(*) FROM threat_detections", [], |row| row.get(0))?,
+            None => conn.query_row("SELECT COUNT(*) FROM threat_detections", [], |row| {
+                row.get(0)
+            })?,
         };
         let sql = if threat_id.is_some() {
             "SELECT d.detection_id, d.threat_id, t.threat_name, d.initial_detection_unix_ms, d.last_status_change_unix_ms,
@@ -746,8 +822,75 @@ impl ScanHistoryStore {
         Ok((items, total))
     }
 
+    pub fn insert_startup_isolation(&self, record: &StartupIsolation) -> Result<(), StorageError> {
+        let conn = self.lock()?;
+        conn.execute(
+            "INSERT INTO startup_isolations (id, location, name, command, backup_kind, backup_path, original_path, isolated_at_unix_ms, restored_at_unix_ms)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+            params![
+                record.id,
+                record.location,
+                record.name,
+                record.command,
+                record.backup_kind,
+                record.backup_path,
+                record.original_path,
+                record.isolated_at_unix_ms,
+                record.restored_at_unix_ms,
+            ],
+        )?;
+        Ok(())
+    }
+
+    pub fn active_startup_isolations(&self) -> Result<Vec<StartupIsolation>, StorageError> {
+        let conn = self.lock()?;
+        let mut stmt = conn.prepare(
+            "SELECT id, location, name, command, backup_kind, backup_path, original_path, isolated_at_unix_ms, restored_at_unix_ms
+             FROM startup_isolations WHERE restored_at_unix_ms IS NULL ORDER BY isolated_at_unix_ms DESC",
+        )?;
+        let mapped = stmt.query_map([], map_startup_isolation)?;
+        let mut items = Vec::new();
+        for item in mapped {
+            items.push(item?);
+        }
+        Ok(items)
+    }
+
+    pub fn active_startup_isolation(
+        &self,
+        id: &str,
+    ) -> Result<Option<StartupIsolation>, StorageError> {
+        let conn = self.lock()?;
+        let record = conn
+            .query_row(
+                "SELECT id, location, name, command, backup_kind, backup_path, original_path, isolated_at_unix_ms, restored_at_unix_ms
+                 FROM startup_isolations WHERE id = ?1 AND restored_at_unix_ms IS NULL LIMIT 1",
+                params![id],
+                map_startup_isolation,
+            )
+            .optional()?;
+        Ok(record)
+    }
+
+    pub fn mark_startup_restored(
+        &self,
+        id: &str,
+        restored_at_unix_ms: i64,
+    ) -> Result<bool, StorageError> {
+        let conn = self.lock()?;
+        let changed = conn.execute(
+            "UPDATE startup_isolations SET restored_at_unix_ms = ?1 WHERE id = ?2 AND restored_at_unix_ms IS NULL",
+            params![restored_at_unix_ms, id],
+        )?;
+        Ok(changed > 0)
+    }
+
     /// Marks rows left in the `running` state from before the last system boot as interrupted.
-    pub fn mark_orphaned_running(&self, boot_unix_ms: i64, message: &str) -> Result<usize, StorageError> {
+    pub fn mark_orphaned_running(
+        &self,
+        boot_unix_ms: i64,
+        message: &str,
+    ) -> Result<usize, StorageError> {
         let conn = self.lock()?;
         let changed = conn.execute(
             "UPDATE scan_runs SET status = 'interrupted', error_message = ?1
@@ -789,6 +932,20 @@ fn map_action(row: &rusqlite::Row<'_>) -> rusqlite::Result<ActionRecord> {
         error_code: row.get(7)?,
         reversible: row.get(8)?,
         undo_info: row.get(9)?,
+    })
+}
+
+fn map_startup_isolation(row: &rusqlite::Row<'_>) -> rusqlite::Result<StartupIsolation> {
+    Ok(StartupIsolation {
+        id: row.get(0)?,
+        location: row.get(1)?,
+        name: row.get(2)?,
+        command: row.get(3)?,
+        backup_kind: row.get(4)?,
+        backup_path: row.get(5)?,
+        original_path: row.get(6)?,
+        isolated_at_unix_ms: row.get(7)?,
+        restored_at_unix_ms: row.get(8)?,
     })
 }
 
@@ -869,10 +1026,14 @@ mod tests {
     }
 
     fn completed_draft(scan_id: &str, started: i64, ended: i64) -> ScanRecordDraft {
-        let mut draft = ScanRecordDraft::new(ScanType::Quick, ScanSource::External, RecordStatus::Completed)
-            .with_scan_id(scan_id)
-            .with_started_at(started)
-            .with_ended_at(ended);
+        let mut draft = ScanRecordDraft::new(
+            ScanType::Quick,
+            ScanSource::External,
+            RecordStatus::Completed,
+        )
+        .with_scan_id(scan_id)
+        .with_started_at(started)
+        .with_ended_at(ended);
         draft.scan_time_seconds = Some(ended - started);
         draft.initiator = Some("DEVBOX\\MohamadSM".to_string());
         draft
@@ -890,7 +1051,11 @@ mod tests {
             assert!(store.is_empty().unwrap());
             let conn = store.lock().unwrap();
             let versions: i64 = conn
-                .query_row("SELECT COUNT(*) FROM schema_migrations WHERE version = 1", [], |row| row.get(0))
+                .query_row(
+                    "SELECT COUNT(*) FROM schema_migrations WHERE version = 1",
+                    [],
+                    |row| row.get(0),
+                )
                 .unwrap();
             assert_eq!(versions, 1);
         }
@@ -900,14 +1065,19 @@ mod tests {
     #[test]
     fn upsert_merges_start_and_terminal_events_by_scan_id() {
         let (store, dir) = open_temp();
-        let running = ScanRecordDraft::new(ScanType::Quick, ScanSource::Aegisav, RecordStatus::Running)
-            .with_scan_id("{AAA}")
-            .with_started_at(1000);
+        let running =
+            ScanRecordDraft::new(ScanType::Quick, ScanSource::Aegisav, RecordStatus::Running)
+                .with_scan_id("{AAA}")
+                .with_started_at(1000);
         let id_running = store.upsert(&running).unwrap();
 
-        let mut terminal = ScanRecordDraft::new(ScanType::Quick, ScanSource::Aegisav, RecordStatus::Completed)
-            .with_scan_id("{AAA}")
-            .with_ended_at(2000);
+        let mut terminal = ScanRecordDraft::new(
+            ScanType::Quick,
+            ScanSource::Aegisav,
+            RecordStatus::Completed,
+        )
+        .with_scan_id("{AAA}")
+        .with_ended_at(2000);
         terminal.scan_time_seconds = Some(1000);
         let id_terminal = store.upsert(&terminal).unwrap();
         assert_eq!(id_running, id_terminal);
@@ -973,7 +1143,11 @@ mod tests {
     #[test]
     fn limit_is_clamped_and_start_failed_rows_without_scan_id_are_allowed() {
         let (store, dir) = open_temp();
-        let mut failed = ScanRecordDraft::new(ScanType::Full, ScanSource::Aegisav, RecordStatus::StartFailed);
+        let mut failed = ScanRecordDraft::new(
+            ScanType::Full,
+            ScanSource::Aegisav,
+            RecordStatus::StartFailed,
+        );
         failed.error_message = Some("Windows denied the operation.".to_string());
         let id = store.upsert(&failed).unwrap();
         assert!(id > 0);
@@ -987,20 +1161,32 @@ mod tests {
     #[test]
     fn terminal_transition_clears_interrupted_error_and_is_not_downgraded_by_replay() {
         let (store, dir) = open_temp();
-        let mut interrupted = ScanRecordDraft::new(ScanType::Full, ScanSource::External, RecordStatus::Interrupted)
-            .with_scan_id("{OLD}");
+        let mut interrupted = ScanRecordDraft::new(
+            ScanType::Full,
+            ScanSource::External,
+            RecordStatus::Interrupted,
+        )
+        .with_scan_id("{OLD}");
         interrupted.started_at_unix_ms = Some(100);
-        interrupted.error_message = Some("System restarted before Defender reported the scan finished.".to_string());
+        interrupted.error_message =
+            Some("System restarted before Defender reported the scan finished.".to_string());
         store.upsert(&interrupted).unwrap();
 
-        let mut completed = ScanRecordDraft::new(ScanType::Full, ScanSource::External, RecordStatus::Completed)
-            .with_scan_id("{OLD}");
+        let mut completed = ScanRecordDraft::new(
+            ScanType::Full,
+            ScanSource::External,
+            RecordStatus::Completed,
+        )
+        .with_scan_id("{OLD}");
         completed.ended_at_unix_ms = Some(500);
         completed.scan_time_seconds = Some(400);
         store.upsert(&completed).unwrap();
         let record = store.find_by_scan_id("{OLD}").unwrap().unwrap();
         assert_eq!(record.status, RecordStatus::Completed);
-        assert_eq!(record.error_message, None, "stale interrupted message must be cleared");
+        assert_eq!(
+            record.error_message, None,
+            "stale interrupted message must be cleared"
+        );
         assert_eq!(record.started_at_unix_ms, Some(100));
 
         // Replaying the stale start event (interrupted) must not downgrade a terminal record.
@@ -1040,16 +1226,25 @@ mod tests {
                 .unwrap()
                 .map(|r| r.unwrap())
                 .collect();
-            assert_eq!(versions, vec![1, 2, 3]);
+            assert_eq!(versions, vec![1, 2, 3, 4]);
             drop(conn);
-            let record = store.find_by_scan_id("{V1}").unwrap().expect("v1 scan preserved");
+            let record = store
+                .find_by_scan_id("{V1}")
+                .unwrap()
+                .expect("v1 scan preserved");
             assert_eq!(record.status, RecordStatus::Completed);
             assert!(store.threat_snapshot_meta().unwrap().is_none());
         }
         let _ = fs::remove_dir_all(&dir);
     }
 
-    fn threat_row(id: i64, name: &str, severity_id: i64, active: bool, executed: bool) -> ThreatRecord {
+    fn threat_row(
+        id: i64,
+        name: &str,
+        severity_id: i64,
+        active: bool,
+        executed: bool,
+    ) -> ThreatRecord {
         ThreatRecord {
             threat_id: id,
             threat_name: name.to_string(),
@@ -1065,7 +1260,12 @@ mod tests {
         }
     }
 
-    fn detection_row(id: &str, threat_id: i64, time: Option<i64>, success: bool) -> ThreatDetectionRecord {
+    fn detection_row(
+        id: &str,
+        threat_id: i64,
+        time: Option<i64>,
+        success: bool,
+    ) -> ThreatDetectionRecord {
         ThreatDetectionRecord {
             detection_id: id.to_string(),
             threat_id,
@@ -1123,7 +1323,10 @@ mod tests {
         assert_eq!(total, 3);
         assert_eq!(items[0].threat_id, 2, "active threats sort first");
         assert_eq!(items[0].detection_count, 2);
-        assert_eq!(items[1].threat_id, 1, "higher severity first among inactive");
+        assert_eq!(
+            items[1].threat_id, 1,
+            "higher severity first among inactive"
+        );
         assert_eq!(items[2].threat_id, 3);
 
         let (active, active_total) = store.list_threats(10, 0, true).unwrap();
@@ -1190,7 +1393,10 @@ mod tests {
             Ok(_) => panic!("opening a file path as a directory must fail"),
             Err(err) => err,
         };
-        assert!(matches!(err, StorageError::Unavailable(_) | StorageError::Sqlite(_)));
+        assert!(matches!(
+            err,
+            StorageError::Unavailable(_) | StorageError::Sqlite(_)
+        ));
         let _ = fs::remove_dir_all(&dir);
     }
 }

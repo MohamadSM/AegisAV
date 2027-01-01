@@ -11,6 +11,8 @@ public sealed class CoreClientOptions
     public TimeSpan ScanControlTimeout { get; init; } = TimeSpan.FromSeconds(25);
     public TimeSpan ScanHistoryTimeout { get; init; } = TimeSpan.FromSeconds(10);
     public TimeSpan ThreatsRequestTimeout { get; init; } = TimeSpan.FromSeconds(10);
+    public TimeSpan RecoveryTimeout { get; init; } = TimeSpan.FromSeconds(35);
+    public TimeSpan ReportTimeout { get; init; } = TimeSpan.FromSeconds(35);
     public TimeSpan ShutdownTimeout { get; init; } = TimeSpan.FromSeconds(2);
     public int MaxRestartAttempts { get; init; } = 3;
 }

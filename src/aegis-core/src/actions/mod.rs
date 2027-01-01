@@ -38,7 +38,10 @@ impl ActionLog {
         match store.begin_action(action_type, target, reversible, undo_info, now) {
             Ok(id) => Some(id),
             Err(err) => {
-                log::warn("action_begin_failed", &sanitize_message(&err.to_string(), 200));
+                log::warn(
+                    "action_begin_failed",
+                    &sanitize_message(&err.to_string(), 200),
+                );
                 None
             }
         }
@@ -64,7 +67,10 @@ impl ActionLog {
             error_code,
             now,
         ) {
-            log::warn("action_finish_failed", &sanitize_message(&err.to_string(), 200));
+            log::warn(
+                "action_finish_failed",
+                &sanitize_message(&err.to_string(), 200),
+            );
         }
     }
 
@@ -81,7 +87,7 @@ impl ActionLog {
             )));
         }
         let offset = offset.unwrap_or(0);
-        if offset < 0 || offset > MAX_ACTION_PAGE_OFFSET {
+        if !(0..=MAX_ACTION_PAGE_OFFSET).contains(&offset) {
             return Err(CoreError::invalid_params(format!(
                 "'offset' must be between 0 and {MAX_ACTION_PAGE_OFFSET}."
             )));
@@ -155,7 +161,10 @@ mod tests {
             let store = Arc::new(ScanHistoryStore::open_in_dir(&dir).unwrap());
             let clock = Arc::new(AtomicU64::new(10_000));
             let clock_c = Arc::clone(&clock);
-            let log = ActionLog::new(Some(store), Arc::new(move || clock_c.load(Ordering::SeqCst)));
+            let log = ActionLog::new(
+                Some(store),
+                Arc::new(move || clock_c.load(Ordering::SeqCst)),
+            );
             Self {
                 log,
                 clock,
@@ -175,16 +184,35 @@ mod tests {
     #[test]
     fn begin_finish_list_roundtrip_and_filtering() {
         let temp = TempLog::new();
-        let id1 = temp.log.begin(ACTION_SCAN_START, Some("quick"), false, None).expect("id");
+        let id1 = temp
+            .log
+            .begin(ACTION_SCAN_START, Some("quick"), false, None)
+            .expect("id");
         temp.clock.store(11_000, Ordering::SeqCst);
-        temp.log.finish(Some(id1), ActionStatus::Succeeded, Some("Quick scan started"), None);
+        temp.log.finish(
+            Some(id1),
+            ActionStatus::Succeeded,
+            Some("Quick scan started"),
+            None,
+        );
 
         temp.clock.store(12_000, Ordering::SeqCst);
-        let id2 = temp.log.begin(ACTION_UPDATE_SIGNATURES, Some("signatures"), false, None).expect("id");
-        temp.log.finish(Some(id2), ActionStatus::Declined, Some("UAC declined"), Some("elevation_cancelled"));
+        let id2 = temp
+            .log
+            .begin(ACTION_UPDATE_SIGNATURES, Some("signatures"), false, None)
+            .expect("id");
+        temp.log.finish(
+            Some(id2),
+            ActionStatus::Declined,
+            Some("UAC declined"),
+            Some("elevation_cancelled"),
+        );
 
         temp.clock.store(13_000, Ordering::SeqCst);
-        let id3 = temp.log.begin(ACTION_SCAN_CANCEL, Some("quick"), false, None).expect("id");
+        let id3 = temp
+            .log
+            .begin(ACTION_SCAN_CANCEL, Some("quick"), false, None)
+            .expect("id");
         assert!(id3 > id2 && id2 > id1);
 
         let page = temp.log.list(None, None, None).unwrap();
@@ -194,7 +222,10 @@ mod tests {
         assert_eq!(page.items[0].completed_at_unix_ms, None);
         assert_eq!(page.items[1].id, id2);
         assert_eq!(page.items[1].status, ActionStatus::Declined);
-        assert_eq!(page.items[1].error_code.as_deref(), Some("elevation_cancelled"));
+        assert_eq!(
+            page.items[1].error_code.as_deref(),
+            Some("elevation_cancelled")
+        );
         assert_eq!(page.items[1].completed_at_unix_ms, Some(12_000));
         assert_eq!(page.items[2].id, id1);
         assert_eq!(page.items[2].action_type, ACTION_SCAN_START);
@@ -208,7 +239,10 @@ mod tests {
         assert_eq!(page2.items.len(), 1);
         assert_eq!(page2.items[0].id, id1);
 
-        let filtered = temp.log.list(Some(10), None, Some(ACTION_SCAN_START)).unwrap();
+        let filtered = temp
+            .log
+            .list(Some(10), None, Some(ACTION_SCAN_START))
+            .unwrap();
         assert_eq!(filtered.total, 1);
         assert_eq!(filtered.items[0].id, id1);
     }

@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Security vulnerability
+    url: https://github.com/MohamadSM/AegisAV/security/advisories/new
+    about: Report security issues privately. Do not open a public issue for vulnerabilities.
+  - name: Documentation
+    url: https://github.com/MohamadSM/AegisAV/tree/main/docs
+    about: Architecture, IPC contracts, security model, roadmap, and building instructions.

@@ -7,11 +7,14 @@ param(
 $ErrorActionPreference = 'Stop'
 $repoRoot = Split-Path -Parent $PSScriptRoot
 $toolchainBin = Join-Path $env:USERPROFILE '.rustup\toolchains\stable-x86_64-pc-windows-gnu\bin'
-if (-not (Test-Path (Join-Path $toolchainBin 'cargo.exe'))) {
-    throw "GNU Rust toolchain not found at $toolchainBin"
+if (Test-Path (Join-Path $toolchainBin 'cargo.exe')) {
+    # Development machine uses the GNU toolchain with rust-lld (see .cargo/config.toml).
+    $env:Path = "$toolchainBin;$env:Path"
+}
+elseif (-not (Get-Command cargo -ErrorAction SilentlyContinue)) {
+    throw "cargo was not found: install Rust (rustup) or the GNU toolchain at $toolchainBin"
 }
 
-$env:Path = "$toolchainBin;$env:Path"
 $env:CARGO_INCREMENTAL = '0'
 
 Push-Location $repoRoot

@@ -72,6 +72,14 @@ public interface ICoreClient : IAsyncDisposable
     Task<SmartHealth> GetSmartHealthAsync(CancellationToken cancellationToken = default);
     Task<SignatureUpdateStatus> GetSmartUpdateStatusAsync(CancellationToken cancellationToken = default);
     Task<SignatureUpdateStatus> RequestSignatureUpdateAsync(CancellationToken cancellationToken = default);
+    Task<EmergencyStatus> GetEmergencyStatusAsync(CancellationToken cancellationToken = default);
+    Task<StartupInventory> GetStartupInventoryAsync(CancellationToken cancellationToken = default);
+    Task<StartupInventory> DisableStartupEntryAsync(string id, CancellationToken cancellationToken = default);
+    Task<StartupInventory> RestoreStartupEntryAsync(string id, CancellationToken cancellationToken = default);
+    Task<RecoveryOverview> GetRecoveryOverviewAsync(CancellationToken cancellationToken = default);
+    Task<NotificationFeed> GetNotificationFeedAsync(int? limit = null, long? offset = null, CancellationToken cancellationToken = default);
+    Task<Diagnostics> GetDiagnosticsAsync(CancellationToken cancellationToken = default);
+    Task<ReportDocument> GenerateReportAsync(string format, CancellationToken cancellationToken = default);
     Task ReconnectAsync(CancellationToken cancellationToken = default);
     Task StopAsync();
 }

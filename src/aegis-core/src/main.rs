@@ -1,11 +1,17 @@
 mod actions;
 mod defender;
+mod diagnostics;
+mod emergency;
 mod error;
 mod ipc;
 mod log;
+mod notifications;
+mod recovery;
+mod reports;
 mod scan;
 mod settings;
 mod smart;
+mod startup;
 mod storage;
 mod system;
 mod threats;

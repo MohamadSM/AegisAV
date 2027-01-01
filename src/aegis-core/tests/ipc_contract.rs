@@ -4,10 +4,12 @@ use std::path::PathBuf;
 use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-const PROTOCOL_VERSION: u64 = 5;
+const PROTOCOL_VERSION: u64 = 7;
 
 fn require_live_defender() -> bool {
-    std::env::var("AEGIS_REQUIRE_LIVE_DEFENDER").map(|v| v == "1").unwrap_or(false)
+    std::env::var("AEGIS_REQUIRE_LIVE_DEFENDER")
+        .map(|v| v == "1")
+        .unwrap_or(false)
 }
 
 fn unique_data_dir() -> PathBuf {
@@ -70,7 +72,10 @@ impl CoreHarness {
 
     fn read_json(&mut self) -> Value {
         let mut line = String::new();
-        let read = self.stdout.read_line(&mut line).expect("read from core stdout");
+        let read = self
+            .stdout
+            .read_line(&mut line)
+            .expect("read from core stdout");
         assert!(read > 0, "core closed stdout unexpectedly");
         serde_json::from_str(line.trim())
             .unwrap_or_else(|err| panic!("core emitted invalid JSON: {err}: {line}"))
@@ -110,7 +115,9 @@ impl CoreHarness {
         assert_eq!(response["id"], 900);
         assert_eq!(response["ok"], true);
         assert_eq!(response["result"]["shuttingDown"], true);
-        let status = self.wait_exit(Duration::from_secs(5)).expect("core should exit after shutdown");
+        let status = self
+            .wait_exit(Duration::from_secs(5))
+            .expect("core should exit after shutdown");
         assert!(status.success());
     }
 }
@@ -287,7 +294,10 @@ fn assert_overview_shape(result: &Value) {
     let status = &result["status"];
     assert!(status["antivirusEnabled"].is_boolean());
     assert!(status["realTimeProtectionEnabled"].is_boolean());
-    assert!(!status["antivirusSignatureVersion"].as_str().unwrap().is_empty());
+    assert!(!status["antivirusSignatureVersion"]
+        .as_str()
+        .unwrap()
+        .is_empty());
     assert!(!status["amEngineVersion"].as_str().unwrap().is_empty());
     assert!(status["capturedAtUnixMs"].as_u64().unwrap() > 0);
     assert!(status["isTamperProtected"].is_boolean());
@@ -338,14 +348,18 @@ fn defender_overview_serves_cache_until_forced() {
     }
 
     assert_overview_shape(&first["result"]);
-    let first_captured = first["result"]["status"]["capturedAtUnixMs"].as_u64().unwrap();
+    let first_captured = first["result"]["status"]["capturedAtUnixMs"]
+        .as_u64()
+        .unwrap();
 
     core.send(32, "defender.get_overview", json!({}));
     let second = core.read_json();
     assert_eq!(second["ok"], true);
     assert_eq!(second["result"]["fromCache"], true);
     assert_eq!(
-        second["result"]["status"]["capturedAtUnixMs"].as_u64().unwrap(),
+        second["result"]["status"]["capturedAtUnixMs"]
+            .as_u64()
+            .unwrap(),
         first_captured
     );
 
@@ -354,7 +368,10 @@ fn defender_overview_serves_cache_until_forced() {
     assert_eq!(forced["ok"], true);
     assert_eq!(forced["result"]["fromCache"], false);
     assert!(
-        forced["result"]["status"]["capturedAtUnixMs"].as_u64().unwrap() >= first_captured
+        forced["result"]["status"]["capturedAtUnixMs"]
+            .as_u64()
+            .unwrap()
+            >= first_captured
     );
     core.shutdown();
 }
@@ -414,7 +431,10 @@ fn scan_status_becomes_monitoring_ok_and_emits_status_events() {
         std::thread::sleep(Duration::from_millis(300));
     }
     let status = ready_status.expect("event-log monitor should become ready");
-    assert!(status["active"].is_null(), "no scan should be running during this test");
+    assert!(
+        status["active"].is_null(),
+        "no scan should be running during this test"
+    );
     assert_eq!(status["canStartQuick"], true);
     assert_eq!(status["canStartFull"], true);
     assert_eq!(status["canCancel"], false);
@@ -450,7 +470,10 @@ fn scan_history_returns_paginated_shape_from_real_event_log() {
         request_id += 1;
         assert_eq!(status["ok"], true);
         if status["result"]["monitoringOk"] == true || Instant::now() >= deadline {
-            assert_eq!(status["result"]["monitoringOk"], true, "monitor did not become ready");
+            assert_eq!(
+                status["result"]["monitoringOk"], true,
+                "monitor did not become ready"
+            );
             break;
         }
         std::thread::sleep(Duration::from_millis(250));
@@ -529,7 +552,10 @@ fn scan_start_and_cancel_require_consent_and_supported_types() {
         let (response, _events) = core.read_response(request_id);
         request_id += 1;
         assert_eq!(response["ok"], false, "input should fail: {params}");
-        assert_eq!(response["error"]["code"], "invalid_params", "input: {params}");
+        assert_eq!(
+            response["error"]["code"], "invalid_params",
+            "input: {params}"
+        );
     }
     for params in [
         json!({}),
@@ -541,7 +567,10 @@ fn scan_start_and_cancel_require_consent_and_supported_types() {
         let (response, _events) = core.read_response(request_id);
         request_id += 1;
         assert_eq!(response["ok"], false, "input should fail: {params}");
-        assert_eq!(response["error"]["code"], "invalid_params", "input: {params}");
+        assert_eq!(
+            response["error"]["code"], "invalid_params",
+            "input: {params}"
+        );
     }
     // The process is still healthy and no elevation helper was involved.
     core.send(request_id, "system.health", json!({}));
@@ -597,12 +626,20 @@ fn threats_read_only_endpoints_report_honest_empty_state_without_slow_queries() 
     assert_eq!(list["result"]["hasMore"], false);
     assert_eq!(list["result"]["loaded"], false);
 
-    core.send(102, "threats.list", json!({"limit": 5, "offset": 0, "onlyActive": true}));
+    core.send(
+        102,
+        "threats.list",
+        json!({"limit": 5, "offset": 0, "onlyActive": true}),
+    );
     let (active, _events) = core.read_response(102);
     assert_eq!(active["ok"], true);
     assert_eq!(active["result"]["items"], json!([]));
 
-    core.send(103, "threats.list_detections", json!({"limit": 5, "threatId": 335323}));
+    core.send(
+        103,
+        "threats.list_detections",
+        json!({"limit": 5, "threatId": 335323}),
+    );
     let (detections, _events) = core.read_response(103);
     assert_eq!(detections["ok"], true, "detections failed: {detections}");
     assert_eq!(detections["result"]["items"], json!([]));
@@ -634,7 +671,10 @@ fn threats_params_are_strictly_validated() {
         let (response, _events) = core.read_response(request_id);
         request_id += 1;
         assert_eq!(response["ok"], false, "input should fail: {params}");
-        assert_eq!(response["error"]["code"], "invalid_params", "input: {params}");
+        assert_eq!(
+            response["error"]["code"], "invalid_params",
+            "input: {params}"
+        );
     }
     for params in [
         json!({"limit": 0}),
@@ -647,7 +687,10 @@ fn threats_params_are_strictly_validated() {
         let (response, _events) = core.read_response(request_id);
         request_id += 1;
         assert_eq!(response["ok"], false, "input should fail: {params}");
-        assert_eq!(response["error"]["code"], "invalid_params", "input: {params}");
+        assert_eq!(
+            response["error"]["code"], "invalid_params",
+            "input: {params}"
+        );
     }
     // Valid-parameter refresh is NOT called here (the real Defender threat query takes minutes).
     for (method, params) in [
@@ -658,7 +701,10 @@ fn threats_params_are_strictly_validated() {
         let (response, _events) = core.read_response(request_id);
         request_id += 1;
         assert_eq!(response["ok"], false, "method {method}");
-        assert_eq!(response["error"]["code"], "invalid_params", "method {method}");
+        assert_eq!(
+            response["error"]["code"], "invalid_params",
+            "method {method}"
+        );
     }
     core.shutdown();
 }
@@ -676,14 +722,21 @@ fn actions_and_smart_read_only_endpoints_report_honest_state() {
     assert_eq!(actions["result"]["limit"], 50);
     assert_eq!(actions["result"]["hasMore"], false);
 
-    core.send(141, "actions.list", json!({"limit": 10, "type": "scan.start"}));
+    core.send(
+        141,
+        "actions.list",
+        json!({"limit": 10, "type": "scan.start"}),
+    );
     let (filtered, _events) = core.read_response(141);
     assert_eq!(filtered["ok"], true);
     assert_eq!(filtered["result"]["items"], json!([]));
 
     core.send(142, "smart.get_update_status", json!({}));
     let (update, _events) = core.read_response(142);
-    assert_eq!(update["ok"], true, "smart.get_update_status failed: {update}");
+    assert_eq!(
+        update["ok"], true,
+        "smart.get_update_status failed: {update}"
+    );
     assert_eq!(update["result"]["phase"], "idle");
     assert!(update["result"]["message"].is_string());
     assert!(update["result"]["before"].is_null());
@@ -728,7 +781,9 @@ fn actions_and_smart_read_only_endpoints_report_honest_state() {
     assert_eq!(result["unresolvedThreats"], json!([]));
     assert_eq!(result["unresolvedThreatsTotal"], 0);
     // With no threat snapshot loaded, the assessment must not claim full health via "none" only.
-    assert!(recommendations.iter().any(|r| r["kind"] == "load_threat_data"));
+    assert!(recommendations
+        .iter()
+        .any(|r| r["kind"] == "load_threat_data"));
 
     core.shutdown();
 }
@@ -774,7 +829,226 @@ fn actions_and_smart_params_are_strictly_validated() {
         let (response, _events) = core.read_response(request_id);
         request_id += 1;
         assert_eq!(response["ok"], false, "method {method}");
-        assert_eq!(response["error"]["code"], "invalid_params", "method {method}");
+        assert_eq!(
+            response["error"]["code"], "invalid_params",
+            "method {method}"
+        );
+    }
+    core.shutdown();
+}
+
+#[test]
+fn emergency_status_reports_honest_level_and_guided_steps() {
+    let mut core = CoreHarness::start();
+    core.send(180, "emergency.get_status", json!({}));
+    let (response, _events) = core.read_response(180);
+    assert_eq!(
+        response["ok"], true,
+        "emergency.get_status failed: {response}"
+    );
+    let result = &response["result"];
+    let level = result["level"].as_str().unwrap();
+    assert!(matches!(
+        level,
+        "normal" | "watch" | "elevated" | "critical"
+    ));
+    assert!(result["title"].is_string());
+    assert!(result["summary"].is_string());
+    assert!(result["overviewAvailable"].is_boolean());
+    assert_eq!(result["threatsSnapshotLoaded"], false);
+    let signals = result["signals"].as_array().unwrap();
+    assert_eq!(signals.len(), 5);
+    for signal in signals {
+        let status = signal["status"].as_str().unwrap();
+        assert!(matches!(status, "ok" | "warning" | "critical" | "unknown"));
+        assert!(signal["id"].is_string());
+        assert!(signal["detail"].is_string());
+    }
+    let steps = result["steps"].as_array().unwrap();
+    assert!(!steps.is_empty());
+    for step in steps {
+        assert!(step["title"].is_string());
+        assert!(step["detail"].is_string());
+        assert!(step["actionKind"].is_string());
+    }
+    assert!(result["unresolvedThreats"].is_array());
+    assert_eq!(result["unresolvedThreatsTotal"], 0);
+    // With no threat snapshot loaded the state must not be a fully healthy "normal".
+    assert_ne!(level, "normal");
+
+    core.send(181, "emergency.get_status", json!({"unexpected": true}));
+    let (bad, _events) = core.read_response(181);
+    assert_eq!(bad["ok"], false);
+    assert_eq!(bad["error"]["code"], "invalid_params");
+    core.shutdown();
+}
+
+#[test]
+fn startup_recovery_feed_diagnostics_and_reports_read_only_endpoints() {
+    let mut core = CoreHarness::start();
+
+    core.send(200, "startup.list", json!({}));
+    let (startup, _events) = core.read_response(200);
+    assert_eq!(startup["ok"], true, "startup.list failed: {startup}");
+    let result = &startup["result"];
+    assert!(result["entries"].is_array());
+    assert!(result["generatedAtUnixMs"].as_u64().unwrap() > 0);
+    assert!(result["limitationsNote"]
+        .as_str()
+        .unwrap()
+        .contains("read-only"));
+    for entry in result["entries"].as_array().unwrap() {
+        let scope = entry["scope"].as_str().unwrap();
+        let location = entry["location"].as_str().unwrap();
+        assert!(scope == "user" || scope == "machine");
+        if scope == "machine" {
+            assert_eq!(
+                entry["canDisable"], false,
+                "machine entries must be read-only"
+            );
+        }
+        if location.starts_with("hklm") || location.starts_with("machine_startup") {
+            assert_eq!(entry["canDisable"], false);
+        }
+        assert!(entry["id"].is_string());
+        assert!(entry["name"].is_string());
+    }
+
+    core.send(201, "recovery.get_overview", json!({}));
+    let (recovery, _events) = core.read_response(201);
+    assert_eq!(recovery["ok"], true, "recovery failed: {recovery}");
+    let result = &recovery["result"];
+    assert_eq!(result["threatsSnapshotLoaded"], false);
+    assert!(result["registryReadOk"].is_boolean());
+    assert!(result["affectedFiles"].is_array());
+    assert_eq!(result["affectedFilesTotal"], 0);
+    assert!(result["affectedApps"].is_array());
+    let notes = result["notes"].as_array().unwrap();
+    assert!(!notes.is_empty());
+    assert!(notes
+        .iter()
+        .any(|n| n.as_str().unwrap().contains("has not been loaded")));
+    assert!(notes
+        .iter()
+        .any(|n| n.as_str().unwrap().contains("read-only")));
+
+    core.send(202, "notifications.get_feed", json!({}));
+    let (feed, _events) = core.read_response(202);
+    assert_eq!(feed["ok"], true, "feed failed: {feed}");
+    let result = &feed["result"];
+    assert!(result["items"].is_array());
+    assert!(result["total"].as_i64().unwrap() >= 0);
+    assert_eq!(result["limit"], 50);
+    assert_eq!(result["offset"], 0);
+    assert!(result["hasMore"].is_boolean());
+    assert!(!result["notes"].as_array().unwrap().is_empty());
+
+    core.send(203, "system.get_diagnostics", json!({}));
+    let (diag, _events) = core.read_response(203);
+    assert_eq!(diag["ok"], true, "diagnostics failed: {diag}");
+    let result = &diag["result"];
+    assert!(result["coreVersion"].is_string());
+    assert_eq!(result["protocolVersion"], PROTOCOL_VERSION);
+    assert!(result["pid"].as_u64().unwrap() > 0);
+    assert!(result["uptimeMs"].is_u64());
+    assert!(result["databaseSizeBytes"].as_u64().unwrap() > 0);
+    for key in [
+        "scanRuns",
+        "threatRecords",
+        "detectionRecords",
+        "actionRecords",
+        "activeStartupIsolations",
+    ] {
+        assert!(result[key].as_i64().unwrap() >= 0, "key {key}");
+    }
+    assert_eq!(result["threatsSnapshotLoaded"], false);
+    assert_eq!(result["lastThreatRefreshState"], "idle");
+
+    core.send(204, "reports.generate", json!({"format": "markdown"}));
+    let (markdown, _events) = core.read_response(204);
+    assert_eq!(markdown["ok"], true, "markdown report failed: {markdown}");
+    let report = &markdown["result"];
+    assert_eq!(report["format"], "markdown");
+    assert_eq!(report["fileExtension"], "md");
+    let file_name = report["suggestedFileName"].as_str().unwrap();
+    assert!(file_name.starts_with("aegisav-report-") && file_name.ends_with(".md"));
+    let content = report["content"].as_str().unwrap();
+    assert!(content.contains("# AegisAV Report"));
+    assert!(content.contains("## Health factors"));
+    assert!(content.contains("## Diagnostics"));
+
+    core.send(205, "reports.generate", json!({"format": "json"}));
+    let (json_report, _events) = core.read_response(205);
+    assert_eq!(json_report["ok"], true);
+    let parsed: Value = serde_json::from_str(json_report["result"]["content"].as_str().unwrap())
+        .expect("valid report json");
+    assert!(parsed["health"]["score"].as_i64().is_some());
+    assert!(parsed["diagnostics"]["protocolVersion"].as_u64().is_some());
+
+    core.shutdown();
+}
+
+#[test]
+fn startup_feed_and_report_params_are_strictly_validated() {
+    let mut core = CoreHarness::start();
+    let mut request_id = 220u64;
+    // Invalid startup mutation requests never reach the registry/folder backend.
+    for (method, bad_params) in [
+        ("startup.disable", json!({})),
+        ("startup.disable", json!({"id": "hkcu-run:X"})),
+        (
+            "startup.disable",
+            json!({"id": "hkcu-run:X", "consent": false}),
+        ),
+        ("startup.disable", json!({"id": "", "consent": true})),
+        (
+            "startup.disable",
+            json!({"id": "hkcu-run:X", "consent": true, "extra": 1}),
+        ),
+        ("startup.restore", json!({"id": "hkcu-run:X"})),
+        (
+            "startup.restore",
+            json!({"id": "hkcu-run:X", "consent": "yes"}),
+        ),
+        ("startup.restore", json!(null)),
+        ("startup.list", json!({"x": 1})),
+        ("recovery.get_overview", json!({"x": 1})),
+        ("system.get_diagnostics", json!({"x": 1})),
+    ] {
+        core.send(request_id, method, bad_params.clone());
+        let (response, _events) = core.read_response(request_id);
+        request_id += 1;
+        assert_eq!(
+            response["ok"], false,
+            "{method} input should fail: {bad_params}"
+        );
+        assert_eq!(
+            response["error"]["code"], "invalid_params",
+            "{method} input: {bad_params}"
+        );
+    }
+    for bad in [
+        json!({"limit": 0}),
+        json!({"limit": 101}),
+        json!({"offset": -1}),
+        json!({"unknown": true}),
+    ] {
+        core.send(request_id, "notifications.get_feed", bad.clone());
+        let (response, _events) = core.read_response(request_id);
+        request_id += 1;
+        assert_eq!(response["ok"], false, "feed input should fail: {bad}");
+        assert_eq!(response["error"]["code"], "invalid_params");
+    }
+    for bad in [
+        json!({}),
+        json!({"format": "html"}),
+        json!({"format": "json", "extra": true}),
+    ] {
+        core.send(request_id, "reports.generate", bad.clone());
+        let (response, _events) = core.read_response(request_id);
+        request_id += 1;
+        assert_eq!(response["ok"], false, "report input should fail: {bad}");
+        assert_eq!(response["error"]["code"], "invalid_params");
     }
     core.shutdown();
 }
@@ -802,6 +1076,9 @@ fn elevated_helper_rejects_invalid_arguments_without_prompting() {
             "args {args:?} must exit with code 20, stderr: {}",
             String::from_utf8_lossy(&output.stderr)
         );
-        assert!(output.stdout.is_empty(), "helper must never write to stdout");
+        assert!(
+            output.stdout.is_empty(),
+            "helper must never write to stdout"
+        );
     }
 }

@@ -51,3 +51,20 @@ public sealed record ActionListRequest
     public long? Offset { get; init; }
     public string? Type { get; init; }
 }
+
+public sealed record StartupMutationRequest
+{
+    public required string Id { get; init; }
+    public bool Consent { get; init; }
+}
+
+public sealed record NotificationFeedRequest
+{
+    public int? Limit { get; init; }
+    public long? Offset { get; init; }
+}
+
+public sealed record ReportGenerateRequest
+{
+    public required string Format { get; init; }
+}

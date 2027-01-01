@@ -47,7 +47,10 @@ impl SettingsStore {
             Ok(text) => match serde_json::from_str::<UiSettings>(&text) {
                 Ok(settings) => settings,
                 Err(err) => {
-                    log::warn("settings_parse_failed", &format!("kind={:?}", err.classify()));
+                    log::warn(
+                        "settings_parse_failed",
+                        &format!("kind={:?}", err.classify()),
+                    );
                     UiSettings::default()
                 }
             },
@@ -102,15 +105,27 @@ mod tests {
             .unwrap()
             .as_nanos();
         std::env::temp_dir()
-            .join(format!("aegis-settings-test-{}-{nanos}", std::process::id()))
+            .join(format!(
+                "aegis-settings-test-{}-{nanos}",
+                std::process::id()
+            ))
             .join("settings.json")
     }
 
     #[test]
     fn theme_wire_names_are_lowercase() {
-        assert_eq!(serde_json::to_string(&ThemePreference::System).unwrap(), "\"system\"");
-        assert_eq!(serde_json::to_string(&ThemePreference::Light).unwrap(), "\"light\"");
-        assert_eq!(serde_json::to_string(&ThemePreference::Dark).unwrap(), "\"dark\"");
+        assert_eq!(
+            serde_json::to_string(&ThemePreference::System).unwrap(),
+            "\"system\""
+        );
+        assert_eq!(
+            serde_json::to_string(&ThemePreference::Light).unwrap(),
+            "\"light\""
+        );
+        assert_eq!(
+            serde_json::to_string(&ThemePreference::Dark).unwrap(),
+            "\"dark\""
+        );
         assert!(serde_json::from_str::<ThemePreference>("\"blue\"").is_err());
     }
 

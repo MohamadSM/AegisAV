@@ -173,7 +173,13 @@ mod tests {
         let value = serde_json::to_value(&page).unwrap();
         assert_eq!(value["hasMore"], false);
         assert!(value.get("has_more").is_none());
-        assert_eq!(serde_json::to_string(&ThreatSeverity::Moderate).unwrap(), "\"moderate\"");
-        assert_eq!(serde_json::to_string(&ThreatRefreshState::Running).unwrap(), "\"running\"");
+        assert_eq!(
+            serde_json::to_string(&ThreatSeverity::Moderate).unwrap(),
+            "\"moderate\""
+        );
+        assert_eq!(
+            serde_json::to_string(&ThreatRefreshState::Running).unwrap(),
+            "\"running\""
+        );
     }
 }

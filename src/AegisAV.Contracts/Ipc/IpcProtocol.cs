@@ -2,7 +2,7 @@ namespace AegisAV.Contracts.Ipc;
 
 public static class IpcProtocol
 {
-    public const int Version = 5;
+    public const int Version = 7;
 
     public static class Methods
     {
@@ -23,6 +23,14 @@ public static class IpcProtocol
         public const string SmartGetHealth = "smart.get_health";
         public const string SmartGetUpdateStatus = "smart.get_update_status";
         public const string SmartUpdateSignatures = "smart.update_signatures";
+        public const string EmergencyGetStatus = "emergency.get_status";
+        public const string StartupList = "startup.list";
+        public const string StartupDisable = "startup.disable";
+        public const string StartupRestore = "startup.restore";
+        public const string RecoveryGetOverview = "recovery.get_overview";
+        public const string NotificationsGetFeed = "notifications.get_feed";
+        public const string SystemGetDiagnostics = "system.get_diagnostics";
+        public const string ReportsGenerate = "reports.generate";
     }
 
     public static class Events

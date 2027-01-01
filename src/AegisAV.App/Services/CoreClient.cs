@@ -257,6 +257,62 @@ public sealed class CoreClient : ICoreClient
             _options.ScanControlTimeout,
             cancellationToken);
 
+    public Task<EmergencyStatus> GetEmergencyStatusAsync(CancellationToken cancellationToken = default)
+        => SendRequestAsync<EmergencyStatus>(
+            IpcProtocol.Methods.EmergencyGetStatus,
+            new EmptyRequest(),
+            _options.DefenderStatusTimeout,
+            cancellationToken);
+
+    public Task<StartupInventory> GetStartupInventoryAsync(CancellationToken cancellationToken = default)
+        => SendRequestAsync<StartupInventory>(
+            IpcProtocol.Methods.StartupList,
+            new EmptyRequest(),
+            _options.DefaultRequestTimeout,
+            cancellationToken);
+
+    public Task<StartupInventory> DisableStartupEntryAsync(string id, CancellationToken cancellationToken = default)
+        => SendRequestAsync<StartupInventory>(
+            IpcProtocol.Methods.StartupDisable,
+            new StartupMutationRequest { Id = id, Consent = true },
+            _options.DefaultRequestTimeout,
+            cancellationToken);
+
+    public Task<StartupInventory> RestoreStartupEntryAsync(string id, CancellationToken cancellationToken = default)
+        => SendRequestAsync<StartupInventory>(
+            IpcProtocol.Methods.StartupRestore,
+            new StartupMutationRequest { Id = id, Consent = true },
+            _options.DefaultRequestTimeout,
+            cancellationToken);
+
+    public Task<RecoveryOverview> GetRecoveryOverviewAsync(CancellationToken cancellationToken = default)
+        => SendRequestAsync<RecoveryOverview>(
+            IpcProtocol.Methods.RecoveryGetOverview,
+            new EmptyRequest(),
+            _options.RecoveryTimeout,
+            cancellationToken);
+
+    public Task<NotificationFeed> GetNotificationFeedAsync(int? limit = null, long? offset = null, CancellationToken cancellationToken = default)
+        => SendRequestAsync<NotificationFeed>(
+            IpcProtocol.Methods.NotificationsGetFeed,
+            new NotificationFeedRequest { Limit = limit, Offset = offset },
+            _options.DefaultRequestTimeout,
+            cancellationToken);
+
+    public Task<Diagnostics> GetDiagnosticsAsync(CancellationToken cancellationToken = default)
+        => SendRequestAsync<Diagnostics>(
+            IpcProtocol.Methods.SystemGetDiagnostics,
+            new EmptyRequest(),
+            _options.DefaultRequestTimeout,
+            cancellationToken);
+
+    public Task<ReportDocument> GenerateReportAsync(string format, CancellationToken cancellationToken = default)
+        => SendRequestAsync<ReportDocument>(
+            IpcProtocol.Methods.ReportsGenerate,
+            new ReportGenerateRequest { Format = format },
+            _options.ReportTimeout,
+            cancellationToken);
+
     private bool StartProcessLocked()
     {
         CleanupProcessLocked();

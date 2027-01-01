@@ -32,3 +32,4 @@ artifacts/
 .env
 .env.*
 .claude/
+release-notes.md
