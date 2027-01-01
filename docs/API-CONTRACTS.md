@@ -1,6 +1,6 @@
 # IPC API Contracts
 
-Protocol version: **7** (AegisAV 1.0.0-rc.1). Version 1 had `defender.get_status`; it was replaced by `defender.get_overview` in version 2. Version 3 added the scan control/history methods plus the `scan.status` event. Version 4 added the cached threat snapshot methods (`threats.*`) plus the `threats.status` event. Version 5 added the Action Log (`actions.list`), Smart Protection assessment/update methods (`smart.*`) and the `smart.update_status` event. Versions 6–7 add the Emergency Cleanup, Startup Isolation, Application Recovery, Notification feed, Diagnostics and Reports methods (`emergency.get_status`, `startup.list`, `startup.disable`, `startup.restore`, `recovery.get_overview`, `notifications.get_feed`, `system.get_diagnostics`, `reports.generate`) and the `not_supported` / `conflict` error codes. No existing method changed shape.
+Protocol version: **7** (AegisAV 1.0.0). Version 1 had `defender.get_status`; it was replaced by `defender.get_overview` in version 2. Version 3 added the scan control/history methods plus the `scan.status` event. Version 4 added the cached threat snapshot methods (`threats.*`) plus the `threats.status` event. Version 5 added the Action Log (`actions.list`), Smart Protection assessment/update methods (`smart.*`) and the `smart.update_status` event. Versions 6–7 add the Emergency Cleanup, Startup Isolation, Application Recovery, Notification feed, Diagnostics and Reports methods (`emergency.get_status`, `startup.list`, `startup.disable`, `startup.restore`, `recovery.get_overview`, `notifications.get_feed`, `system.get_diagnostics`, `reports.generate`) and the `not_supported` / `conflict` error codes. No existing method changed shape.
 
 ## Transport
 
@@ -33,7 +33,7 @@ Error response:
 Event (Core → UI):
 
 ```json
-{ "type": "event", "event": "core.ready", "payload": { "protocolVersion": 7, "coreVersion": "1.0.0-rc.1" } }
+{ "type": "event", "event": "core.ready", "payload": { "protocolVersion": 7, "coreVersion": "1.0.0" } }
 ```
 
 `id` is a non-negative integer assigned by the UI. Error `id` is `null` when the request id could not be determined.
@@ -69,7 +69,7 @@ Client-side-only codes (never sent by Core): `core_disconnected`, `request_cance
 - Result: `CoreHealth`
 
 ```json
-{ "coreVersion": "1.0.0-rc.1", "protocolVersion": 7, "pid": 1234, "uptimeMs": 5000 }
+{ "coreVersion": "1.0.0", "protocolVersion": 7, "pid": 1234, "uptimeMs": 5000 }
 ```
 
 ### `system.shutdown`
@@ -580,7 +580,7 @@ Field notes:
 ```json
 {
   "generatedAtUnixMs": 1798764000000,
-  "coreVersion": "1.0.0-rc.1",
+  "coreVersion": "1.0.0",
   "protocolVersion": 7,
   "pid": 4740,
   "uptimeMs": 63310,
@@ -607,7 +607,7 @@ Field notes:
   "format": "markdown",
   "fileExtension": "md",
   "suggestedFileName": "aegisav-report-20270101-051927.md",
-  "content": "# AegisAV Report\n\n- Generated (UTC): 2027-01-01 05:19:27 UTC\n- Core version: 1.0.0-rc.1 · Protocol: 7\n..."
+  "content": "# AegisAV Report\n\n- Generated (UTC): 2027-01-01 05:19:27 UTC\n- Core version: 1.0.0 · Protocol: 7\n..."
 }
 ```
 
@@ -619,7 +619,7 @@ Field notes:
 ### `core.ready`
 
 - Sent once immediately after startup, before any request is processed.
-- Payload: `{ "protocolVersion": 7, "coreVersion": "1.0.0-rc.1" }`.
+- Payload: `{ "protocolVersion": 7, "coreVersion": "1.0.0" }`.
 - UI rejects a mismatched `protocolVersion`.
 
 ### `scan.status`

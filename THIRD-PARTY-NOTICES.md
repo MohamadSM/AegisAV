@@ -1,6 +1,6 @@
 # Third-Party Notices
 
-AegisAV is licensed under the [MIT License](LICENSE). It depends on the following third-party components, all under permissive licenses compatible with MIT distribution. Versions reflect the locked dependency graph at 1.0.0-rc.1 (`Cargo.lock` and the NuGet package lock in `src/AegisAV.App/obj/project.assets.json`).
+AegisAV is licensed under the [MIT License](LICENSE). It depends on the following third-party components, all under permissive licenses compatible with MIT distribution. Versions reflect the locked dependency graph at 1.0.0 (`Cargo.lock` and the NuGet package lock in `src/AegisAV.App/obj/project.assets.json`).
 
 ## Rust crates (compiled into `aegis-core.exe`)
 

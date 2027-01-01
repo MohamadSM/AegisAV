@@ -11,8 +11,8 @@ body:
     id: version
     attributes:
       label: AegisAV version
-      description: Shown in Settings → About AegisAV (for example 1.0.0-rc.1).
-      placeholder: 1.0.0-rc.1
+      description: Shown in Settings → About AegisAV (for example 1.0.0).
+      placeholder: 1.0.0
     validations:
       required: true
   - type: input

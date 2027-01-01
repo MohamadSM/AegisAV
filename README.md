@@ -6,7 +6,7 @@
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 ![Platform: Windows 11 x64](https://img.shields.io/badge/platform-Windows%2011%20x64-0078D4)
 
-> **Status: 1.0.0-rc.1 (Release Candidate).** Local-only, no account, no telemetry, no cloud service.
+> **Status: 1.0.0 (Stable).** Local-only, no account, no telemetry, no cloud service. Live-verified on Windows 11 against Microsoft Defender (real Quick scan start/complete, real cancellation, real signature update with before/after verification, and a real user-scope startup isolate/restore round-trip).
 
 AegisAV sits beside Microsoft Defender — it does not replace it. Defender stays the detection and remediation engine; AegisAV makes its state understandable and gives you careful, consented control where Windows allows it, with a durable local history of everything it does.
 
@@ -34,7 +34,7 @@ AegisAV sits beside Microsoft Defender — it does not replace it. Defender stay
 
 ### Verified screenshots
 
-Real captures of the running application against Windows Defender on Windows 11 (Release Candidate build):
+Real captures of the running application against Windows Defender on Windows 11 (1.0.0 release build):
 
 | | |
 |---|---|
@@ -115,35 +115,36 @@ Full details: [SECURITY.md](SECURITY.md) and [docs/SECURITY.md](docs/SECURITY.md
 ## Testing and CI
 
 - **175 Rust tests** (151 unit + 24 integration) cover storage/migrations, IPC parsing and strict validation, settings persistence, Defender overview parsing/caching, scan event parsing, the scan state machine, event-log monitor, elevation helper argument/exit-code logic, threat snapshot parsing/dedupe, smart health and update orchestration, emergency levels, startup isolation with an injected fake backend, recovery mapping, the notification feed, diagnostics, reports, and IPC contract checks.
+- **Live verification (2027-01-01, Windows 11, real Microsoft Defender):** Quick scan started from the Scan page with UAC approval and completed; a second Quick scan was started and cancelled (UAC ×2) with Defender reporting "Aborted by the client"; a signature update ran in the elevated helper and was verified 1.469.72.0 → 1.469.74.0; UAC-declined attempts were recorded as `declined`/`elevation_cancelled`; a disposable user-scope HKCU Run value was isolated and restored exactly (backup in SQLite, real startup entries untouched). Details are in `CHANGELOG.md` and `PROJECT-STATUS.md`.
 - Integration tests **never** run a real scan, real cancel, UAC prompt, signature update, or startup mutation — they use read-only endpoints and invalid-request rejection only. Live-environment checks are gated by `AEGIS_REQUIRE_LIVE_DEFENDER=1`.
 - [`.github/workflows/ci.yml`](.github/workflows/ci.yml) runs on every push/PR: `cargo fmt --check`, `cargo clippy -D warnings`, `cargo test`, `cargo audit` dependency vulnerability check, `dotnet list package --vulnerable`, and a Release WinUI build.
 - [`.github/workflows/release.yml`](.github/workflows/release.yml) runs on version tags (`v*`): builds and tests, produces `AegisAV-<version>-win-x64.zip` + `.sha256`, and publishes a GitHub Release with the artifact and notes.
 
 ## Roadmap
 
-| Phase | Scope | Status (1.0.0-rc.1) |
+| Phase | Scope | Status (1.0.0) |
 |---|---|---|
 | 0 | Environment and capability inspection | Done |
 | 1 | Foundation: WinUI 3 shell, Rust Core, NDJSON IPC, themes, settings | Done |
-| 2 | GitHub repository, CI/CD, release pipeline, documentation | Done (public visibility pending owner approval) |
-| 3 | GitHub profile README | Prepared locally (publishing pending owner approval) |
+| 2 | GitHub repository, CI/CD, release pipeline, documentation | Done — public repository, CI, GitHub Release workflow |
+| 3 | GitHub profile README | Done — profile README published |
 | 4 | Defender read-only overview, Protection & Updates pages | Done |
-| 5 | Scan Manager (monitor, Quick/Full start & cancel, history) | Implemented; live UAC/scan/cancel test pending owner approval |
+| 5 | Scan Manager (monitor, Quick/Full start & cancel, history) | Done — live-verified: Quick scan start/complete, cancel, declined UAC |
 | 6 | Threat Center | Done, live-verified read-only |
-| 7 | Smart Protection (health assessment, consented signature update + verification) | Implemented; live UAC/update test pending owner approval |
+| 7 | Smart Protection (health assessment, consented signature update + verification) | Done — live-verified signature update (1.469.72.0 → 1.469.74.0), declined UAC |
 | 8 | Emergency Cleanup (incident levels, guidance, high-volume handling) | Done (backend + UI, tested) |
 | 9 | Application Recovery (affected-file → app mapping, integrity check) | Done read-only/guided (automatic repair not implemented by design) |
 | 10 | Startup Isolation (inventory, user-scope isolate/restore) | Done user-scope (machine-scope read-only) |
 | 11 | Notification Manager (correlated local feed, current-file verification) | Done in-app feed (no desktop toasts) |
 | 12 | Stability Manager (bounds, timeouts, caches, paging, crash resilience) | Done (documented in ARCHITECTURE.md) |
 | 13 | Action Center (audit trail, outcomes, startup actions) | Done |
-| 14 | Settings, Reports, packaging, security audit, release candidate | Done — 1.0.0-rc.1 artifact built and smoke-tested |
+| 14 | Settings, Reports, packaging, security audit, release | Done — 1.0.0 Stable released with portable zip + SHA-256 |
 
 Remaining items and known limitations are tracked in `CHANGELOG.md`, `PROJECT-STATUS.md`, and GitHub issues.
 
 ## Known limitations
 
-- **Live elevation paths are not yet exercised automatically.** Real UAC scan start, cancel, and signature update flows are covered by unit tests, state-machine tests and helper argument/exit-code tests, but require an approved manual test before a final Stable release.
+- **Live verification was performed on one Windows 11 machine** (real UAC scan start/complete/cancel, real signature update with verification, real user-scope startup isolate/restore, declined-UAC handling). Other Windows editions/Defender versions are expected to behave the same through the same fixed interfaces but are not individually verified.
 - **Offline Scan and custom-path scan start are not offered.** Offline scan reboots into a separate environment and cannot be cancelled; custom-path scanning is not exposed.
 - Scan progress percentage, pause/resume control, and custom scans are not available; cancellation is best-effort and confirmed only by Defender's own events.
 - **Machine-scope startup entries are read-only.** Disabling HKLM Run or all-users Startup entries would require administrator rights and is not implemented.

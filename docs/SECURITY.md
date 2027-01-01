@@ -63,7 +63,7 @@ AegisAV must never silently or automatically:
 
 ## Operations requiring explicit user consent
 
-Implemented (1.0.0-rc.1):
+Implemented (1.0.0):
 
 - Starting a Quick or Full scan: confirmation dialog + real UAC prompt per action.
 - Cancelling a running scan (best-effort): confirmation dialog + real UAC prompt per action.

@@ -6,8 +6,30 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 ## [Unreleased]
 
 ### Planned
-- Stable 1.0.0 after owner-approved live verification (real UAC scan/cancel/signature update, real startup isolate/restore round-trip).
-- GitHub repository public release and profile publication (pending owner approval).
+- Post-1.0 items tracked as GitHub issues (#10–#17): WinUI automated tests, custom-path scans and pause/resume, Offline Scan, machine-scope startup isolation, verified-source application repair, desktop notifications, MSIX packaging, Windows App SDK / SDK BuildTools patch upgrades.
+
+## [1.0.0] - 2027-01-01
+
+Stable release. The 1.0.0-rc.1 candidate passed live verification on Windows 11 against Microsoft Defender; see below.
+
+### Verified live on Windows 11 (2027-01-01)
+
+- **Startup Isolation round-trip (user scope, no elevation):** on a disposable HKCU Run value, Disable removed the value and stored a backup in SQLite; Restore put back the exact `REG_SZ` value and data; `startup.disable` and `startup.restore` actions succeeded; all 18 real Run values and the user Startup folder were verified unchanged afterwards and the test value was removed.
+- **Real Quick scan:** started from the Scan page after confirmation and UAC approval; Defender ran it to completion (5 min 59 s) and AegisAV adopted it as its own scan (`aegisav`, On demand).
+- **Real scan cancellation:** Quick scan started (UAC approved), cancel requested immediately (second UAC approved); AegisAV showed "Cancel requested; waiting for Defender to stop the scan.", Defender reported the scan stopped after 5 s (`Aborted by the client`), and `scan.start` / `scan.cancel` actions were recorded as succeeded.
+- **Declined UAC paths:** scan start and signature update attempts whose UAC prompt was not approved were recorded as `declined` with `elevation_cancelled`, showed honest notices, and started nothing.
+- **Real signature update:** confirmed update → UAC approved → elevated helper ran `Update-MpSignature` → verification observed 1.469.72.0 → 1.469.74.0 → action `update.signatures` succeeded with "Signatures updated and verified: 1.469.72.0 → 1.469.74.0 (age 0 day(s))."
+
+### Fixed
+- Scan event-log monitor idle stop now emits `scan.status` (`monitoringOk=false`), so a restarted monitor's ready state is delivered to clients instead of being suppressed by a stale last-emitted snapshot.
+- The Scan page refreshes read-only scan status every 30 s while the page is open, keeping the event-log monitor available and the page's control state accurate; the timer stops when the page unloads.
+- Smart update tests hand out fake launcher callbacks strictly in order, removing a race that could fail `update_launch_failed_and_helper_failure_record_failed_actions` intermittently.
+
+### Changed
+- Version 1.0.0-rc.1 → 1.0.0. Git history author metadata for four GitHub merge commits rewritten to the noreply identity; History: all commits use the GitHub noreply identity.
+
+### Tests
+- 175 Rust tests passing (151 unit + 24 integration; five consecutive local runs), `cargo fmt --check` and `cargo clippy --all-targets -- -D warnings` clean, WinUI Debug/Release builds 0 warnings / 0 errors, GitHub Actions CI green.
 
 ## [1.0.0-rc.1] - 2027-01-01
 

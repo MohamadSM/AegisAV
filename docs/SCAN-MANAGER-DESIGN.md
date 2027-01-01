@@ -631,4 +631,4 @@ Each live action (real scan, real cancellation) will be announced and confirmed 
 
 - No real scan was started, none was cancelled, and no UAC prompt was triggered (automated tests use fake launchers; the live start dialog was declined).
 - No Defender setting, exclusion, quarantine entry, startup entry, or file was modified.
-- Live UAC / real scan / real cancel testing (section 13.4) awaits a separate explicit user approval.
+- Live UAC / real scan / real cancel testing (section 13.4) was verified on Windows 11 on 2027-01-01 (see `CHANGELOG.md` and `PROJECT-STATUS.md`).
