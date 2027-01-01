@@ -55,6 +55,8 @@ public sealed class CoreClient : ICoreClient
     }
     public event EventHandler<CoreConnectionStateChangedEventArgs>? StateChanged;
     public event EventHandler<ScanStatusChangedEventArgs>? ScanStatusChanged;
+    public event EventHandler<ThreatsStatusChangedEventArgs>? ThreatsStatusChanged;
+    public event EventHandler<SmartUpdateStatusChangedEventArgs>? SmartUpdateStatusChanged;
 
     public async Task StartAsync(CancellationToken cancellationToken = default)
     {
@@ -197,6 +199,62 @@ public sealed class CoreClient : ICoreClient
             IpcProtocol.Methods.ScanGetHistory,
             new ScanHistoryRequest { Limit = limit, BeforeId = beforeId },
             _options.ScanHistoryTimeout,
+            cancellationToken);
+
+    public Task<ThreatOverview> GetThreatsOverviewAsync(CancellationToken cancellationToken = default)
+        => SendRequestAsync<ThreatOverview>(
+            IpcProtocol.Methods.ThreatsGetOverview,
+            new EmptyRequest(),
+            _options.ThreatsRequestTimeout,
+            cancellationToken);
+
+    public Task<ThreatsStatus> RefreshThreatsAsync(CancellationToken cancellationToken = default)
+        => SendRequestAsync<ThreatsStatus>(
+            IpcProtocol.Methods.ThreatsRefresh,
+            new EmptyRequest(),
+            _options.ThreatsRequestTimeout,
+            cancellationToken);
+
+    public Task<ThreatPage> GetThreatsAsync(int? limit = null, long? offset = null, bool? onlyActive = null, CancellationToken cancellationToken = default)
+        => SendRequestAsync<ThreatPage>(
+            IpcProtocol.Methods.ThreatsList,
+            new ThreatListRequest { Limit = limit, Offset = offset, OnlyActive = onlyActive },
+            _options.ThreatsRequestTimeout,
+            cancellationToken);
+
+    public Task<ThreatDetectionPage> GetThreatDetectionsAsync(int? limit = null, long? offset = null, long? threatId = null, CancellationToken cancellationToken = default)
+        => SendRequestAsync<ThreatDetectionPage>(
+            IpcProtocol.Methods.ThreatsListDetections,
+            new ThreatDetectionsRequest { Limit = limit, Offset = offset, ThreatId = threatId },
+            _options.ThreatsRequestTimeout,
+            cancellationToken);
+
+    public Task<ActionPage> GetActionsAsync(int? limit = null, long? offset = null, string? type = null, CancellationToken cancellationToken = default)
+        => SendRequestAsync<ActionPage>(
+            IpcProtocol.Methods.ActionsList,
+            new ActionListRequest { Limit = limit, Offset = offset, Type = type },
+            _options.DefaultRequestTimeout,
+            cancellationToken);
+
+    public Task<SmartHealth> GetSmartHealthAsync(CancellationToken cancellationToken = default)
+        => SendRequestAsync<SmartHealth>(
+            IpcProtocol.Methods.SmartGetHealth,
+            new EmptyRequest(),
+            _options.DefenderStatusTimeout,
+            cancellationToken);
+
+    public Task<SignatureUpdateStatus> GetSmartUpdateStatusAsync(CancellationToken cancellationToken = default)
+        => SendRequestAsync<SignatureUpdateStatus>(
+            IpcProtocol.Methods.SmartGetUpdateStatus,
+            new EmptyRequest(),
+            _options.DefaultRequestTimeout,
+            cancellationToken);
+
+    public Task<SignatureUpdateStatus> RequestSignatureUpdateAsync(CancellationToken cancellationToken = default)
+        => SendRequestAsync<SignatureUpdateStatus>(
+            IpcProtocol.Methods.SmartUpdateSignatures,
+            new ScanCancelRequest { Consent = true },
+            _options.ScanControlTimeout,
             cancellationToken);
 
     private bool StartProcessLocked()
@@ -421,6 +479,16 @@ public sealed class CoreClient : ICoreClient
             HandleScanStatusEvent(message);
             return;
         }
+        if (string.Equals(message.Event, IpcProtocol.Events.ThreatsStatus, StringComparison.Ordinal))
+        {
+            HandleThreatsStatusEvent(message);
+            return;
+        }
+        if (string.Equals(message.Event, IpcProtocol.Events.SmartUpdateStatus, StringComparison.Ordinal))
+        {
+            HandleSmartUpdateStatusEvent(message);
+            return;
+        }
 
         if (!string.Equals(message.Event, IpcProtocol.Events.CoreReady, StringComparison.Ordinal))
         {
@@ -450,6 +518,36 @@ public sealed class CoreClient : ICoreClient
         _healthFailures = 0;
         _coreVersion = ready.CoreVersion;
         SetState(CoreConnectionState.Connected, null);
+    }
+
+    private void HandleSmartUpdateStatusEvent(IpcMessage message)
+    {
+        SignatureUpdateStatus? status = null;
+        try
+        {
+            status = message.Payload?.Deserialize<SignatureUpdateStatus>(JsonDefaults.Options);
+        }
+        catch (JsonException)
+        {
+            Debug.WriteLine("CoreClient: ignored invalid smart.update_status payload.");
+        }
+        if (status is null) return;
+        SmartUpdateStatusChanged?.Invoke(this, new SmartUpdateStatusChangedEventArgs { Status = status });
+    }
+
+    private void HandleThreatsStatusEvent(IpcMessage message)
+    {
+        ThreatsStatus? status = null;
+        try
+        {
+            status = message.Payload?.Deserialize<ThreatsStatus>(JsonDefaults.Options);
+        }
+        catch (JsonException)
+        {
+            Debug.WriteLine("CoreClient: ignored invalid threats.status payload.");
+        }
+        if (status is null) return;
+        ThreatsStatusChanged?.Invoke(this, new ThreatsStatusChangedEventArgs { Status = status });
     }
 
     private void HandleScanStatusEvent(IpcMessage message)

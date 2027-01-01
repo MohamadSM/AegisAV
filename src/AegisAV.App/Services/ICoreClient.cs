@@ -8,6 +8,16 @@ public sealed class ScanStatusChangedEventArgs : EventArgs
     public required ScanStatus Status { get; init; }
 }
 
+public sealed class ThreatsStatusChangedEventArgs : EventArgs
+{
+    public required ThreatsStatus Status { get; init; }
+}
+
+public sealed class SmartUpdateStatusChangedEventArgs : EventArgs
+{
+    public required SignatureUpdateStatus Status { get; init; }
+}
+
 public enum CoreConnectionState
 {
     Disconnected,
@@ -42,6 +52,8 @@ public interface ICoreClient : IAsyncDisposable
     int? CorePid { get; }
     event EventHandler<CoreConnectionStateChangedEventArgs>? StateChanged;
     event EventHandler<ScanStatusChangedEventArgs>? ScanStatusChanged;
+    event EventHandler<ThreatsStatusChangedEventArgs>? ThreatsStatusChanged;
+    event EventHandler<SmartUpdateStatusChangedEventArgs>? SmartUpdateStatusChanged;
 
     Task StartAsync(CancellationToken cancellationToken = default);
     Task<CoreHealth> GetHealthAsync(CancellationToken cancellationToken = default);
@@ -52,6 +64,14 @@ public interface ICoreClient : IAsyncDisposable
     Task<ScanAcceptedResult> StartScanAsync(ScanType scanType, CancellationToken cancellationToken = default);
     Task<ScanAcceptedResult> CancelScanAsync(CancellationToken cancellationToken = default);
     Task<ScanHistoryResult> GetScanHistoryAsync(int? limit = null, long? beforeId = null, CancellationToken cancellationToken = default);
+    Task<ThreatOverview> GetThreatsOverviewAsync(CancellationToken cancellationToken = default);
+    Task<ThreatsStatus> RefreshThreatsAsync(CancellationToken cancellationToken = default);
+    Task<ThreatPage> GetThreatsAsync(int? limit = null, long? offset = null, bool? onlyActive = null, CancellationToken cancellationToken = default);
+    Task<ThreatDetectionPage> GetThreatDetectionsAsync(int? limit = null, long? offset = null, long? threatId = null, CancellationToken cancellationToken = default);
+    Task<ActionPage> GetActionsAsync(int? limit = null, long? offset = null, string? type = null, CancellationToken cancellationToken = default);
+    Task<SmartHealth> GetSmartHealthAsync(CancellationToken cancellationToken = default);
+    Task<SignatureUpdateStatus> GetSmartUpdateStatusAsync(CancellationToken cancellationToken = default);
+    Task<SignatureUpdateStatus> RequestSignatureUpdateAsync(CancellationToken cancellationToken = default);
     Task ReconnectAsync(CancellationToken cancellationToken = default);
     Task StopAsync();
 }

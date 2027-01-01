@@ -4,6 +4,8 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, AtomicUsize};
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use crate::actions::types::ActionRecord;
+use crate::actions::ActionLog;
 use crate::error::ErrorCode;
 use crate::scan::elevation::helper_exit;
 use crate::scan::event::MonitorLine;
@@ -136,12 +138,18 @@ impl Harness {
         let terminals = Arc::new(AtomicUsize::new(0));
 
         let clock_c = Arc::clone(&clock);
+        let clock_actions = Arc::clone(&clock);
+        let action_log = ActionLog::new(
+            Some(Arc::clone(&history)),
+            Arc::new(move || clock_actions.load(Ordering::SeqCst)),
+        );
         let emissions_c = Arc::clone(&emissions);
         let terminals_c = Arc::clone(&terminals);
         let config = ScanManagerConfig {
             launcher: Arc::clone(&launcher) as Arc<dyn ElevatedLauncher>,
             monitor_driver: Arc::clone(&driver) as Arc<dyn MonitorDriver>,
             history: Some(Arc::clone(&history)),
+            action_log: Some(action_log),
             clock: Arc::new(move || clock_c.load(Ordering::SeqCst)),
             boot_time_unix_ms: Arc::new(move || boot_time_unix_ms),
             on_status: Arc::new(move |status| emissions_c.lock().unwrap().push(status)),
@@ -235,6 +243,10 @@ impl Harness {
 
     fn history_items(&self) -> Vec<ScanRecord> {
         self.history.list_history(100, None).unwrap().0
+    }
+
+    fn actions(&self) -> Vec<ActionRecord> {
+        self.history.list_actions(50, 0, None).unwrap().0
     }
 }
 
@@ -1027,6 +1039,90 @@ fn monitor_start_failures_exhaust_retries_then_manual_request_recovers() {
     assert_eq!(h.driver.starts.load(Ordering::SeqCst), 5, "manual request retries");
     assert!(h.snapshot_status().monitoring_ok);
     assert_eq!(h.launcher.count(), 1);
+}
+
+#[test]
+fn action_log_records_start_outcomes_and_cancel() {
+    let h = Harness::new();
+    let _ = h.ready();
+
+    // Declined elevation.
+    assert!(h.m().request_start(ScanType::Quick).unwrap().accepted);
+    let actions = h.actions();
+    assert_eq!(actions.len(), 1);
+    assert_eq!(actions[0].action_type, "scan.start");
+    assert_eq!(actions[0].target.as_deref(), Some("quick"));
+    assert_eq!(actions[0].status, crate::actions::types::ActionStatus::Pending);
+    h.launch_event(HelperAction::StartQuick, LauncherEvent::LaunchCancelled);
+    let actions = h.actions();
+    assert_eq!(actions[0].status, crate::actions::types::ActionStatus::Declined);
+    assert_eq!(actions[0].error_code.as_deref(), Some("elevation_cancelled"));
+    assert!(actions[0].completed_at_unix_ms.is_some());
+
+    // Successful start adoption followed by a successful cancel request and stop event.
+    assert!(h.m().request_start(ScanType::Quick).unwrap().accepted);
+    h.launch_event(HelperAction::StartQuick, LauncherEvent::LaunchAccepted);
+    let t = h.now() as i64;
+    h.send_event(&start_event(200, "{ACT-1}", t, ScanType::Quick));
+    let actions = h.actions();
+    assert_eq!(actions.len(), 2);
+    assert_eq!(actions[0].status, crate::actions::types::ActionStatus::Succeeded);
+    assert!(actions[0].outcome.as_deref().unwrap().contains("Quick scan started"));
+    assert!(actions[0].outcome.as_deref().unwrap().contains("{ACT-1}"));
+
+    assert!(h.m().request_cancel().unwrap().accepted);
+    h.launch_event(HelperAction::Cancel, LauncherEvent::LaunchAccepted);
+    h.launch_event(HelperAction::Cancel, LauncherEvent::HelperExited(0));
+    let actions = h.actions();
+    assert_eq!(actions.len(), 3);
+    assert_eq!(actions[0].action_type, "scan.cancel");
+    assert_eq!(actions[0].status, crate::actions::types::ActionStatus::Succeeded);
+    h.send_event(&stop_event(201, "{ACT-1}", t + 5_000, Some("Unknown")));
+    // Completed cancel action stays succeeded after the terminal stop event.
+    let actions = h.actions();
+    assert_eq!(actions[0].status, crate::actions::types::ActionStatus::Succeeded);
+}
+
+#[test]
+fn action_log_records_failed_starts_and_cancel_helper_failures() {
+    let h = Harness::new();
+    let _ = h.ready();
+    assert!(h.m().request_start(ScanType::Full).unwrap().accepted);
+    h.launch_event(HelperAction::StartFull, LauncherEvent::LaunchAccepted);
+    h.launch_event(
+        HelperAction::StartFull,
+        LauncherEvent::HelperExited(helper_exit::ACCESS_DENIED),
+    );
+    h.advance(HELPER_EXIT_GRACE_MS);
+    let actions = h.actions();
+    assert_eq!(actions[0].action_type, "scan.start");
+    assert_eq!(actions[0].target.as_deref(), Some("full"));
+    assert_eq!(actions[0].status, crate::actions::types::ActionStatus::Failed);
+    assert_eq!(actions[0].error_code.as_deref(), Some("helper_exit_10"));
+
+    let t = h.now() as i64;
+    h.send_event(&start_event(210, "{ACT-2}", t, ScanType::Quick));
+    assert!(h.m().request_cancel().unwrap().accepted);
+    h.launch_event(HelperAction::Cancel, LauncherEvent::LaunchAccepted);
+    h.launch_event(HelperAction::Cancel, LauncherEvent::HelperExited(10));
+    let actions = h.actions();
+    assert_eq!(actions[0].action_type, "scan.cancel");
+    assert_eq!(actions[0].status, crate::actions::types::ActionStatus::Failed);
+    assert_eq!(actions[0].error_code.as_deref(), Some("cancel_helper_exit_10"));
+}
+
+#[test]
+fn action_log_records_uac_decline_when_external_scan_appeared() {
+    let h = Harness::new();
+    let _ = h.ready();
+    assert!(h.m().request_start(ScanType::Quick).unwrap().accepted);
+    let t = h.now() as i64;
+    h.send_event(&start_event(220, "{EXT-ACT}", t, ScanType::Quick));
+    h.launch_event(HelperAction::StartQuick, LauncherEvent::LaunchCancelled);
+    let actions = h.actions();
+    assert_eq!(actions.len(), 1, "external scan is not an AegisAV action");
+    assert_eq!(actions[0].action_type, "scan.start");
+    assert_eq!(actions[0].status, crate::actions::types::ActionStatus::Declined);
 }
 
 #[test]

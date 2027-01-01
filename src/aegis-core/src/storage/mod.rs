@@ -5,11 +5,14 @@ use std::sync::Mutex;
 
 use rusqlite::{params, Connection, OptionalExtension};
 
+use crate::actions::types::{ActionRecord, ActionStatus};
 use crate::scan::types::{RecordStatus, ScanRecord, ScanSource, ScanType};
 use crate::system::now_unix_ms;
+use crate::threats::types::{
+    ThreatDetectionRecord, ThreatRecord, ThreatSeverity, ThreatSummary, UnresolvedThreat,
+};
 
 pub const DB_FILE_NAME: &str = "aegis.db";
-pub const SCHEMA_VERSION: i64 = 1;
 pub const DEFAULT_HISTORY_LIMIT: usize = 20;
 pub const MAX_HISTORY_LIMIT: usize = 100;
 
@@ -140,7 +143,8 @@ impl ScanHistoryStore {
             .query_row("SELECT MAX(version) FROM schema_migrations", [], |row| row.get(0))
             .optional()?
             .flatten();
-        if current.unwrap_or(0) < SCHEMA_VERSION {
+        let current = current.unwrap_or(0);
+        if current < 1 {
             let tx = conn.unchecked_transaction()?;
             tx.execute_batch(
                 "CREATE TABLE IF NOT EXISTS scan_runs (
@@ -163,8 +167,83 @@ impl ScanHistoryStore {
                 CREATE INDEX IF NOT EXISTS idx_scan_runs_status ON scan_runs(status);",
             )?;
             tx.execute(
-                "INSERT INTO schema_migrations (version, applied_at_unix_ms) VALUES (?1, ?2)",
-                params![SCHEMA_VERSION, now_unix_ms() as i64],
+                "INSERT INTO schema_migrations (version, applied_at_unix_ms) VALUES (1, ?1)",
+                params![now_unix_ms() as i64],
+            )?;
+            tx.commit()?;
+        }
+        if current < 2 {
+            let tx = conn.unchecked_transaction()?;
+            tx.execute_batch(
+                "CREATE TABLE IF NOT EXISTS threat_snapshot_meta (
+                    id                  INTEGER PRIMARY KEY CHECK (id = 1),
+                    captured_at_unix_ms INTEGER NOT NULL,
+                    duration_ms         INTEGER NOT NULL,
+                    threats_total       INTEGER NOT NULL,
+                    active_threats      INTEGER NOT NULL,
+                    executed_threats    INTEGER NOT NULL,
+                    detections_total    INTEGER NOT NULL,
+                    failed_actions      INTEGER NOT NULL
+                );
+                CREATE TABLE IF NOT EXISTS threats (
+                    threat_id         INTEGER PRIMARY KEY,
+                    threat_name       TEXT NOT NULL,
+                    severity_id       INTEGER NOT NULL,
+                    category_id       INTEGER NOT NULL,
+                    is_active         INTEGER NOT NULL,
+                    did_threat_execute INTEGER NOT NULL,
+                    rollup_status     INTEGER NOT NULL,
+                    type_id           INTEGER NOT NULL,
+                    resources_json    TEXT NOT NULL
+                );
+                CREATE TABLE IF NOT EXISTS threat_detections (
+                    detection_id                 TEXT PRIMARY KEY,
+                    threat_id                    INTEGER NOT NULL,
+                    initial_detection_unix_ms    INTEGER,
+                    last_status_change_unix_ms   INTEGER,
+                    remediation_unix_ms          INTEGER,
+                    threat_status_id             INTEGER NOT NULL,
+                    cleaning_action_id           INTEGER NOT NULL,
+                    action_success               INTEGER NOT NULL,
+                    detection_source_type_id     INTEGER NOT NULL,
+                    current_execution_status_id  INTEGER NOT NULL,
+                    additional_actions_bitmask   INTEGER NOT NULL,
+                    threat_status_error_code     INTEGER NOT NULL,
+                    am_product_version           TEXT,
+                    process_name                 TEXT,
+                    domain_user                  TEXT,
+                    resources_json               TEXT NOT NULL
+                );
+                CREATE INDEX IF NOT EXISTS idx_threat_detections_time ON threat_detections(initial_detection_unix_ms DESC);
+                CREATE INDEX IF NOT EXISTS idx_threat_detections_threat ON threat_detections(threat_id);",
+            )?;
+            tx.execute(
+                "INSERT INTO schema_migrations (version, applied_at_unix_ms) VALUES (2, ?1)",
+                params![now_unix_ms() as i64],
+            )?;
+            tx.commit()?;
+        }
+        if current < 3 {
+            let tx = conn.unchecked_transaction()?;
+            tx.execute_batch(
+                "CREATE TABLE IF NOT EXISTS actions (
+                    id                     INTEGER PRIMARY KEY AUTOINCREMENT,
+                    action_type            TEXT NOT NULL,
+                    target                 TEXT,
+                    status                 TEXT NOT NULL,
+                    requested_at_unix_ms   INTEGER NOT NULL,
+                    completed_at_unix_ms   INTEGER,
+                    outcome                TEXT,
+                    error_code             TEXT,
+                    reversible             INTEGER NOT NULL DEFAULT 0,
+                    undo_info              TEXT
+                );
+                CREATE INDEX IF NOT EXISTS idx_actions_requested ON actions(requested_at_unix_ms DESC);
+                CREATE INDEX IF NOT EXISTS idx_actions_type ON actions(action_type);",
+            )?;
+            tx.execute(
+                "INSERT INTO schema_migrations (version, applied_at_unix_ms) VALUES (3, ?1)",
+                params![now_unix_ms() as i64],
             )?;
             tx.commit()?;
         }
@@ -340,6 +419,333 @@ impl ScanHistoryStore {
         Ok(count == 0)
     }
 
+    /// Replaces the cached Defender threat snapshot atomically and returns its summary counts.
+    pub fn replace_threat_snapshot(
+        &self,
+        threats: &[ThreatRecord],
+        detections: &[ThreatDetectionRecord],
+        captured_at_unix_ms: i64,
+        duration_ms: i64,
+    ) -> Result<ThreatSummary, StorageError> {
+        let mut conn = self.lock()?;
+        let tx = conn.transaction()?;
+        tx.execute("DELETE FROM threats", [])?;
+        tx.execute("DELETE FROM threat_detections", [])?;
+        {
+            let mut stmt = tx.prepare(
+                "INSERT OR REPLACE INTO threats (threat_id, threat_name, severity_id, category_id, is_active, did_threat_execute, rollup_status, type_id, resources_json)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+            )?;
+            for threat in threats {
+                let resources = serde_json::to_string(&threat.resources).unwrap_or_else(|_| "[]".to_string());
+                stmt.execute(params![
+                    threat.threat_id,
+                    threat.threat_name,
+                    threat.severity_id,
+                    threat.category_id,
+                    threat.is_active,
+                    threat.did_threat_execute,
+                    threat.rollup_status,
+                    threat.type_id,
+                    resources,
+                ])?;
+            }
+        }
+        {
+            let mut stmt = tx.prepare(
+                "INSERT OR REPLACE INTO threat_detections (
+                    detection_id, threat_id, initial_detection_unix_ms, last_status_change_unix_ms, remediation_unix_ms,
+                    threat_status_id, cleaning_action_id, action_success, detection_source_type_id,
+                    current_execution_status_id, additional_actions_bitmask, threat_status_error_code,
+                    am_product_version, process_name, domain_user, resources_json
+                ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16)",
+            )?;
+            for detection in detections {
+                let resources = serde_json::to_string(&detection.resources).unwrap_or_else(|_| "[]".to_string());
+                stmt.execute(params![
+                    detection.detection_id,
+                    detection.threat_id,
+                    detection.initial_detection_unix_ms,
+                    detection.last_status_change_unix_ms,
+                    detection.remediation_unix_ms,
+                    detection.threat_status_id,
+                    detection.cleaning_action_id,
+                    detection.action_success,
+                    detection.detection_source_type_id,
+                    detection.current_execution_status_id,
+                    detection.additional_actions_bitmask,
+                    detection.threat_status_error_code,
+                    detection.am_product_version,
+                    detection.process_name,
+                    detection.domain_user,
+                    resources,
+                ])?;
+            }
+        }
+        let summary = ThreatSummary {
+            threats_total: threats.len() as i64,
+            active_threats: threats.iter().filter(|t| t.is_active).count() as i64,
+            executed_threats: threats.iter().filter(|t| t.did_threat_execute).count() as i64,
+            detections_total: detections.len() as i64,
+            failed_actions: detections.iter().filter(|d| !d.action_success).count() as i64,
+        };
+        tx.execute(
+            "INSERT INTO threat_snapshot_meta (id, captured_at_unix_ms, duration_ms, threats_total, active_threats, executed_threats, detections_total, failed_actions)
+             VALUES (1, ?1, ?2, ?3, ?4, ?5, ?6, ?7)
+             ON CONFLICT(id) DO UPDATE SET
+                captured_at_unix_ms = excluded.captured_at_unix_ms,
+                duration_ms = excluded.duration_ms,
+                threats_total = excluded.threats_total,
+                active_threats = excluded.active_threats,
+                executed_threats = excluded.executed_threats,
+                detections_total = excluded.detections_total,
+                failed_actions = excluded.failed_actions",
+            params![
+                captured_at_unix_ms,
+                duration_ms,
+                summary.threats_total,
+                summary.active_threats,
+                summary.executed_threats,
+                summary.detections_total,
+                summary.failed_actions,
+            ],
+        )?;
+        tx.commit()?;
+        Ok(summary)
+    }
+
+    pub fn threat_snapshot_meta(&self) -> Result<Option<ThreatSnapshotMeta>, StorageError> {
+        let conn = self.lock()?;
+        let meta = conn
+            .query_row(
+                "SELECT captured_at_unix_ms, duration_ms, threats_total, active_threats, executed_threats, detections_total, failed_actions
+                 FROM threat_snapshot_meta WHERE id = 1",
+                [],
+                |row| {
+                    Ok(ThreatSnapshotMeta {
+                        captured_at_unix_ms: row.get(0)?,
+                        duration_ms: row.get(1)?,
+                        summary: ThreatSummary {
+                            threats_total: row.get(2)?,
+                            active_threats: row.get(3)?,
+                            executed_threats: row.get(4)?,
+                            detections_total: row.get(5)?,
+                            failed_actions: row.get(6)?,
+                        },
+                    })
+                },
+            )
+            .optional()?;
+        Ok(meta)
+    }
+
+    pub fn list_threats(
+        &self,
+        limit: usize,
+        offset: i64,
+        only_active: bool,
+    ) -> Result<(Vec<ThreatRecord>, i64), StorageError> {
+        let conn = self.lock()?;
+        let where_clause = if only_active { "WHERE is_active = 1" } else { "" };
+        let total: i64 = conn.query_row(
+            &format!("SELECT COUNT(*) FROM threats {where_clause}"),
+            [],
+            |row| row.get(0),
+        )?;
+        let mut stmt = conn.prepare(&format!(
+            "SELECT t.threat_id, t.threat_name, t.severity_id, t.category_id, t.is_active, t.did_threat_execute,
+                    t.rollup_status, t.type_id, t.resources_json,
+                    (SELECT COUNT(*) FROM threat_detections d WHERE d.threat_id = t.threat_id) AS detection_count
+             FROM threats t {where_clause}
+             ORDER BY t.is_active DESC, t.severity_id DESC, lower(t.threat_name) ASC, t.threat_id ASC
+             LIMIT ?1 OFFSET ?2"
+        ))?;
+        let mapped = stmt.query_map(params![limit as i64, offset], |row| {
+            let severity_id: i64 = row.get(2)?;
+            let resources_json: String = row.get(8)?;
+            Ok(ThreatRecord {
+                threat_id: row.get(0)?,
+                threat_name: row.get(1)?,
+                severity: ThreatSeverity::from_id(severity_id),
+                severity_id,
+                category_id: row.get(3)?,
+                is_active: row.get(4)?,
+                did_threat_execute: row.get(5)?,
+                rollup_status: row.get(6)?,
+                type_id: row.get(7)?,
+                resources: serde_json::from_str(&resources_json).unwrap_or_default(),
+                detection_count: row.get(9)?,
+            })
+        })?;
+        let mut items = Vec::new();
+        for item in mapped {
+            items.push(item?);
+        }
+        Ok((items, total))
+    }
+
+    pub fn list_threat_detections(
+        &self,
+        limit: usize,
+        offset: i64,
+        threat_id: Option<i64>,
+    ) -> Result<(Vec<ThreatDetectionRecord>, i64), StorageError> {
+        let conn = self.lock()?;
+        let total: i64 = match threat_id {
+            Some(id) => conn.query_row(
+                "SELECT COUNT(*) FROM threat_detections WHERE threat_id = ?1",
+                params![id],
+                |row| row.get(0),
+            )?,
+            None => conn.query_row("SELECT COUNT(*) FROM threat_detections", [], |row| row.get(0))?,
+        };
+        let sql = if threat_id.is_some() {
+            "SELECT d.detection_id, d.threat_id, t.threat_name, d.initial_detection_unix_ms, d.last_status_change_unix_ms,
+                    d.remediation_unix_ms, d.threat_status_id, d.cleaning_action_id, d.action_success,
+                    d.detection_source_type_id, d.current_execution_status_id, d.additional_actions_bitmask,
+                    d.threat_status_error_code, d.am_product_version, d.process_name, d.domain_user, d.resources_json
+             FROM threat_detections d LEFT JOIN threats t ON t.threat_id = d.threat_id
+             WHERE d.threat_id = ?1
+             ORDER BY (d.initial_detection_unix_ms IS NULL) ASC, d.initial_detection_unix_ms DESC, d.detection_id DESC
+             LIMIT ?2 OFFSET ?3"
+        } else {
+            "SELECT d.detection_id, d.threat_id, t.threat_name, d.initial_detection_unix_ms, d.last_status_change_unix_ms,
+                    d.remediation_unix_ms, d.threat_status_id, d.cleaning_action_id, d.action_success,
+                    d.detection_source_type_id, d.current_execution_status_id, d.additional_actions_bitmask,
+                    d.threat_status_error_code, d.am_product_version, d.process_name, d.domain_user, d.resources_json
+             FROM threat_detections d LEFT JOIN threats t ON t.threat_id = d.threat_id
+             ORDER BY (d.initial_detection_unix_ms IS NULL) ASC, d.initial_detection_unix_ms DESC, d.detection_id DESC
+             LIMIT ?1 OFFSET ?2"
+        };
+        let mut items = Vec::new();
+        if let Some(id) = threat_id {
+            let mut stmt = conn.prepare(sql)?;
+            let mapped = stmt.query_map(params![id, limit as i64, offset], map_detection)?;
+            for item in mapped {
+                items.push(item?);
+            }
+        } else {
+            let mut stmt = conn.prepare(sql)?;
+            let mapped = stmt.query_map(params![limit as i64, offset], map_detection)?;
+            for item in mapped {
+                items.push(item?);
+            }
+        }
+        Ok((items, total))
+    }
+
+    /// Threats that are active in Defender or have detections whose action did not succeed.
+    pub fn list_unresolved_threats(
+        &self,
+        limit: usize,
+    ) -> Result<(Vec<UnresolvedThreat>, i64), StorageError> {
+        let conn = self.lock()?;
+        let unresolved_where = "t.is_active = 1 OR (SELECT COUNT(*) FROM threat_detections f WHERE f.threat_id = t.threat_id AND f.action_success = 0) > 0";
+        let total: i64 = conn.query_row(
+            &format!("SELECT COUNT(*) FROM threats t WHERE {unresolved_where}"),
+            [],
+            |row| row.get(0),
+        )?;
+        let mut stmt = conn.prepare(&format!(
+            "SELECT t.threat_id, t.threat_name, t.severity_id, t.is_active,
+                    (SELECT COUNT(*) FROM threat_detections f WHERE f.threat_id = t.threat_id AND f.action_success = 0) AS failed,
+                    (SELECT COUNT(*) FROM threat_detections d WHERE d.threat_id = t.threat_id) AS detections
+             FROM threats t
+             WHERE {unresolved_where}
+             ORDER BY t.is_active DESC, failed DESC, t.severity_id DESC, lower(t.threat_name) ASC
+             LIMIT ?1"
+        ))?;
+        let mapped = stmt.query_map(params![limit as i64], |row| {
+            let severity_id: i64 = row.get(2)?;
+            Ok(UnresolvedThreat {
+                threat_id: row.get(0)?,
+                threat_name: row.get(1)?,
+                severity: ThreatSeverity::from_id(severity_id),
+                severity_id,
+                is_active: row.get(3)?,
+                failed_detections: row.get(4)?,
+                detections: row.get(5)?,
+            })
+        })?;
+        let mut items = Vec::new();
+        for item in mapped {
+            items.push(item?);
+        }
+        Ok((items, total))
+    }
+
+    pub fn begin_action(
+        &self,
+        action_type: &str,
+        target: Option<&str>,
+        reversible: bool,
+        undo_info: Option<&str>,
+        requested_at_unix_ms: i64,
+    ) -> Result<i64, StorageError> {
+        let conn = self.lock()?;
+        conn.execute(
+            "INSERT INTO actions (action_type, target, status, requested_at_unix_ms, reversible, undo_info)
+             VALUES (?1, ?2, 'pending', ?3, ?4, ?5)",
+            params![action_type, target, requested_at_unix_ms, reversible, undo_info],
+        )?;
+        Ok(conn.last_insert_rowid())
+    }
+
+    pub fn finish_action(
+        &self,
+        id: i64,
+        status: &str,
+        outcome: Option<&str>,
+        error_code: Option<&str>,
+        completed_at_unix_ms: i64,
+    ) -> Result<(), StorageError> {
+        let conn = self.lock()?;
+        conn.execute(
+            "UPDATE actions SET status = ?1, outcome = ?2, error_code = ?3, completed_at_unix_ms = ?4 WHERE id = ?5",
+            params![status, outcome, error_code, completed_at_unix_ms, id],
+        )?;
+        Ok(())
+    }
+
+    pub fn list_actions(
+        &self,
+        limit: usize,
+        offset: i64,
+        action_type: Option<&str>,
+    ) -> Result<(Vec<ActionRecord>, i64), StorageError> {
+        let conn = self.lock()?;
+        let total: i64 = match action_type {
+            Some(kind) => conn.query_row(
+                "SELECT COUNT(*) FROM actions WHERE action_type = ?1",
+                params![kind],
+                |row| row.get(0),
+            )?,
+            None => conn.query_row("SELECT COUNT(*) FROM actions", [], |row| row.get(0))?,
+        };
+        let sql = if action_type.is_some() {
+            "SELECT id, action_type, target, status, requested_at_unix_ms, completed_at_unix_ms, outcome, error_code, reversible, undo_info
+             FROM actions WHERE action_type = ?1 ORDER BY id DESC LIMIT ?2 OFFSET ?3"
+        } else {
+            "SELECT id, action_type, target, status, requested_at_unix_ms, completed_at_unix_ms, outcome, error_code, reversible, undo_info
+             FROM actions ORDER BY id DESC LIMIT ?1 OFFSET ?2"
+        };
+        let mut items = Vec::new();
+        if let Some(kind) = action_type {
+            let mut stmt = conn.prepare(sql)?;
+            let mapped = stmt.query_map(params![kind, limit as i64, offset], map_action)?;
+            for item in mapped {
+                items.push(item?);
+            }
+        } else {
+            let mut stmt = conn.prepare(sql)?;
+            let mapped = stmt.query_map(params![limit as i64, offset], map_action)?;
+            for item in mapped {
+                items.push(item?);
+            }
+        }
+        Ok((items, total))
+    }
+
     /// Marks rows left in the `running` state from before the last system boot as interrupted.
     pub fn mark_orphaned_running(&self, boot_unix_ms: i64, message: &str) -> Result<usize, StorageError> {
         let conn = self.lock()?;
@@ -350,6 +756,63 @@ impl ScanHistoryStore {
         )?;
         Ok(changed)
     }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ThreatSnapshotMeta {
+    pub captured_at_unix_ms: i64,
+    pub duration_ms: i64,
+    pub summary: ThreatSummary,
+}
+
+fn non_empty(value: Option<String>) -> Option<String> {
+    value.and_then(|v| {
+        let trimmed = v.trim();
+        if trimmed.is_empty() {
+            None
+        } else {
+            Some(trimmed.to_string())
+        }
+    })
+}
+
+fn map_action(row: &rusqlite::Row<'_>) -> rusqlite::Result<ActionRecord> {
+    let status: String = row.get(3)?;
+    Ok(ActionRecord {
+        id: row.get(0)?,
+        action_type: row.get(1)?,
+        target: row.get(2)?,
+        status: ActionStatus::from_str(&status),
+        requested_at_unix_ms: row.get(4)?,
+        completed_at_unix_ms: row.get(5)?,
+        outcome: row.get(6)?,
+        error_code: row.get(7)?,
+        reversible: row.get(8)?,
+        undo_info: row.get(9)?,
+    })
+}
+
+fn map_detection(row: &rusqlite::Row<'_>) -> rusqlite::Result<ThreatDetectionRecord> {
+    let resources_json: String = row.get(16)?;
+    Ok(ThreatDetectionRecord {
+        detection_id: row.get(0)?,
+        threat_id: row.get(1)?,
+        threat_name: non_empty(row.get(2)?),
+        initial_detection_unix_ms: row.get(3)?,
+        last_status_change_unix_ms: row.get(4)?,
+        remediation_unix_ms: row.get(5)?,
+        threat_status_id: row.get(6)?,
+        cleaning_action_id: row.get(7)?,
+        action_success: row.get(8)?,
+        detection_source_type_id: row.get(9)?,
+        current_execution_status_id: row.get(10)?,
+        additional_actions_bitmask: row.get(11)?,
+        threat_status_error_code: row.get(12)?,
+        am_product_version: non_empty(row.get(13)?),
+        process_name: non_empty(row.get(14)?),
+        domain_user: non_empty(row.get(15)?),
+        resources: serde_json::from_str(&resources_json).unwrap_or_default(),
+    })
 }
 
 const SELECT_COLUMNS: &str = "SELECT id, scan_id, scan_type, source, status, started_at_unix_ms, ended_at_unix_ms, scan_time_seconds, initiator, trigger, resources, stop_reason, error_code, error_message FROM scan_runs";
@@ -545,6 +1008,159 @@ mod tests {
         let record = store.find_by_scan_id("{OLD}").unwrap().unwrap();
         assert_eq!(record.status, RecordStatus::Completed);
         assert_eq!(record.error_message, None);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn schema_v2_upgrades_an_existing_v1_database_without_losing_scans() {
+        let dir = unique_dir();
+        fs::create_dir_all(&dir).unwrap();
+        let db_path = dir.join(DB_FILE_NAME);
+        {
+            let conn = Connection::open(&db_path).unwrap();
+            conn.execute_batch(
+                "CREATE TABLE schema_migrations (version INTEGER PRIMARY KEY, applied_at_unix_ms INTEGER NOT NULL);
+                 CREATE TABLE scan_runs (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT, scan_id TEXT UNIQUE, scan_type TEXT NOT NULL, source TEXT NOT NULL,
+                    status TEXT NOT NULL, started_at_unix_ms INTEGER, ended_at_unix_ms INTEGER, scan_time_seconds INTEGER,
+                    initiator TEXT, trigger TEXT, resources TEXT, stop_reason TEXT, error_code TEXT, error_message TEXT,
+                    created_at_unix_ms INTEGER NOT NULL);
+                 INSERT INTO schema_migrations (version, applied_at_unix_ms) VALUES (1, 1);
+                 INSERT INTO scan_runs (scan_id, scan_type, source, status, created_at_unix_ms) VALUES ('{V1}', 'quick', 'external', 'completed', 1);",
+            )
+            .unwrap();
+        }
+        {
+            let store = ScanHistoryStore::open_in_dir(&dir).expect("upgrade to v2");
+            let conn = store.lock().unwrap();
+            let versions: Vec<i64> = conn
+                .prepare("SELECT version FROM schema_migrations ORDER BY version")
+                .unwrap()
+                .query_map([], |row| row.get(0))
+                .unwrap()
+                .map(|r| r.unwrap())
+                .collect();
+            assert_eq!(versions, vec![1, 2, 3]);
+            drop(conn);
+            let record = store.find_by_scan_id("{V1}").unwrap().expect("v1 scan preserved");
+            assert_eq!(record.status, RecordStatus::Completed);
+            assert!(store.threat_snapshot_meta().unwrap().is_none());
+        }
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    fn threat_row(id: i64, name: &str, severity_id: i64, active: bool, executed: bool) -> ThreatRecord {
+        ThreatRecord {
+            threat_id: id,
+            threat_name: name.to_string(),
+            severity: ThreatSeverity::from_id(severity_id),
+            severity_id,
+            category_id: 9,
+            is_active: active,
+            did_threat_execute: executed,
+            rollup_status: 0,
+            type_id: 1,
+            resources: vec![format!("C:\\bad\\{id}.exe")],
+            detection_count: 0,
+        }
+    }
+
+    fn detection_row(id: &str, threat_id: i64, time: Option<i64>, success: bool) -> ThreatDetectionRecord {
+        ThreatDetectionRecord {
+            detection_id: id.to_string(),
+            threat_id,
+            threat_name: None,
+            initial_detection_unix_ms: time,
+            last_status_change_unix_ms: None,
+            remediation_unix_ms: None,
+            threat_status_id: 3,
+            cleaning_action_id: 2,
+            action_success: success,
+            detection_source_type_id: 2,
+            current_execution_status_id: 0,
+            additional_actions_bitmask: 0,
+            threat_status_error_code: 0,
+            am_product_version: Some("4.18".to_string()),
+            process_name: None,
+            domain_user: None,
+            resources: vec!["C:\\bad\\x.exe".to_string()],
+        }
+    }
+
+    #[test]
+    fn threat_snapshot_replaces_atomically_and_queries_filter_and_paginate() {
+        let (store, dir) = open_temp();
+        let threats = vec![
+            threat_row(1, "Beta", 4, false, false),
+            threat_row(2, "Alpha", 3, true, true),
+            threat_row(3, "Gamma", 1, false, false),
+        ];
+        let detections = vec![
+            detection_row("{D1}", 2, Some(3000), false),
+            detection_row("{D2}", 2, Some(1000), true),
+            detection_row("{D3}", 1, Some(2000), true),
+            detection_row("{D4}", 1, None, true),
+        ];
+        let summary = store
+            .replace_threat_snapshot(&threats, &detections, 5000, 1200)
+            .unwrap();
+        assert_eq!(
+            summary,
+            ThreatSummary {
+                threats_total: 3,
+                active_threats: 1,
+                executed_threats: 1,
+                detections_total: 4,
+                failed_actions: 1,
+            }
+        );
+        let meta = store.threat_snapshot_meta().unwrap().expect("meta");
+        assert_eq!(meta.captured_at_unix_ms, 5000);
+        assert_eq!(meta.duration_ms, 1200);
+        assert_eq!(meta.summary, summary);
+
+        let (items, total) = store.list_threats(10, 0, false).unwrap();
+        assert_eq!(total, 3);
+        assert_eq!(items[0].threat_id, 2, "active threats sort first");
+        assert_eq!(items[0].detection_count, 2);
+        assert_eq!(items[1].threat_id, 1, "higher severity first among inactive");
+        assert_eq!(items[2].threat_id, 3);
+
+        let (active, active_total) = store.list_threats(10, 0, true).unwrap();
+        assert_eq!(active_total, 1);
+        assert_eq!(active[0].threat_id, 2);
+
+        let (page, total) = store.list_threats(1, 1, false).unwrap();
+        assert_eq!(total, 3);
+        assert_eq!(page.len(), 1);
+        assert_eq!(page[0].threat_id, 1);
+
+        let (dets, det_total) = store.list_threat_detections(10, 0, None).unwrap();
+        assert_eq!(det_total, 4);
+        assert_eq!(dets[0].detection_id, "{D1}");
+        assert_eq!(dets[0].threat_name.as_deref(), Some("Alpha"));
+        assert_eq!(dets[1].detection_id, "{D3}");
+        assert_eq!(dets[2].detection_id, "{D2}");
+        assert_eq!(dets[3].detection_id, "{D4}");
+        assert_eq!(dets[3].initial_detection_unix_ms, None);
+
+        let (filtered, filtered_total) = store.list_threat_detections(10, 0, Some(1)).unwrap();
+        assert_eq!(filtered_total, 2);
+        assert!(filtered.iter().all(|d| d.threat_id == 1));
+
+        // Replacing the snapshot removes stale rows entirely.
+        store
+            .replace_threat_snapshot(&[threat_row(9, "Only", 2, false, false)], &[], 6000, 10)
+            .unwrap();
+        let (items, total) = store.list_threats(10, 0, false).unwrap();
+        assert_eq!(total, 1);
+        assert_eq!(items[0].threat_id, 9);
+        let (dets, det_total) = store.list_threat_detections(10, 0, None).unwrap();
+        assert_eq!(det_total, 0);
+        assert!(dets.is_empty());
+        let meta = store.threat_snapshot_meta().unwrap().unwrap();
+        assert_eq!(meta.captured_at_unix_ms, 6000);
+        assert_eq!(meta.summary.detections_total, 0);
         let _ = fs::remove_dir_all(&dir);
     }
 

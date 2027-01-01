@@ -53,7 +53,7 @@
                         <FontIcon Glyph="&#xE72E;" />
                     </NavigationViewItem.Icon>
                 </NavigationViewItem>
-                <NavigationViewItem Content="Smart Protection" IsEnabled="False" ToolTipService.ToolTip="Planned for a later phase">
+                <NavigationViewItem Content="Smart Protection" Tag="smart">
                     <NavigationViewItem.Icon>
                         <FontIcon Glyph="&#xE945;" />
                     </NavigationViewItem.Icon>
@@ -63,7 +63,7 @@
                         <FontIcon Glyph="&#xE721;" />
                     </NavigationViewItem.Icon>
                 </NavigationViewItem>
-                <NavigationViewItem Content="Threat Center" IsEnabled="False" ToolTipService.ToolTip="Planned for a later phase">
+                <NavigationViewItem Content="Threat Center" Tag="threats">
                     <NavigationViewItem.Icon>
                         <FontIcon Glyph="&#xE7BA;" />
                     </NavigationViewItem.Icon>
@@ -73,7 +73,7 @@
                         <FontIcon Glyph="&#xE90F;" />
                     </NavigationViewItem.Icon>
                 </NavigationViewItem>
-                <NavigationViewItem Content="Action Center" IsEnabled="False" ToolTipService.ToolTip="Planned for a later phase">
+                <NavigationViewItem Content="Action Center" Tag="actions">
                     <NavigationViewItem.Icon>
                         <FontIcon Glyph="&#xE91C;" />
                     </NavigationViewItem.Icon>

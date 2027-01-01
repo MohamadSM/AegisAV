@@ -7,6 +7,7 @@ use std::sync::Arc;
 use std::thread;
 use std::time::{Duration, Instant};
 
+use crate::defender::powershell::run_fixed_script;
 use crate::error::sanitize_message;
 use crate::log;
 use crate::scan::types::ScanType;
@@ -14,24 +15,39 @@ use crate::scan::types::ScanType;
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 pub const ELEVATED_SCAN_FLAG: &str = "--elevated-scan";
 pub const CANCEL_HELPER_TIMEOUT: Duration = Duration::from_secs(60);
+pub const SIGNATURE_UPDATE_TIMEOUT: Duration = Duration::from_secs(180);
 
-/// The only three operations the elevated helper is ever allowed to perform.
+/// Fixed, allowlisted, elevated signature-update script. No user input is interpolated.
+pub const SIGNATURE_UPDATE_SCRIPT: &str = r#"
+$ErrorActionPreference = 'Stop'
+$ProgressPreference = 'SilentlyContinue'
+Update-MpSignature -ErrorAction Stop
+"#;
+
+/// The only four operations the elevated helper is ever allowed to perform.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum HelperAction {
     StartQuick,
     StartFull,
     Cancel,
+    UpdateSignatures,
 }
 
 impl HelperAction {
     #[cfg(test)]
-    pub const ALL: [HelperAction; 3] = [Self::StartQuick, Self::StartFull, Self::Cancel];
+    pub const ALL: [HelperAction; 4] = [
+        Self::StartQuick,
+        Self::StartFull,
+        Self::Cancel,
+        Self::UpdateSignatures,
+    ];
 
     pub fn as_arg(self) -> &'static str {
         match self {
             Self::StartQuick => "start-quick",
             Self::StartFull => "start-full",
             Self::Cancel => "cancel",
+            Self::UpdateSignatures => "update-signatures",
         }
     }
 
@@ -40,6 +56,7 @@ impl HelperAction {
             "start-quick" => Some(Self::StartQuick),
             "start-full" => Some(Self::StartFull),
             "cancel" => Some(Self::Cancel),
+            "update-signatures" => Some(Self::UpdateSignatures),
             _ => None,
         }
     }
@@ -80,6 +97,7 @@ pub mod helper_exit {
     pub const DEFENDER_ERROR: i32 = 11;
     pub const MPCMD_NOT_FOUND: i32 = 12;
     pub const CANCEL_TIMEOUT: i32 = 14;
+    pub const SIGNATURE_TIMEOUT: i32 = 15;
     pub const INVALID_ARGS: i32 = 20;
     pub const SPAWN_FAILED: i32 = 21;
 }
@@ -88,6 +106,7 @@ pub fn exit_code_message(action: HelperAction, code: i32) -> String {
     match code {
         helper_exit::OK => match action {
             HelperAction::Cancel => "Defender accepted the cancel request.".to_string(),
+            HelperAction::UpdateSignatures => "Signature update command completed.".to_string(),
             _ => "The Defender operation completed.".to_string(),
         },
         helper_exit::ACCESS_DENIED => "Windows denied the Defender operation (access denied).".to_string(),
@@ -96,6 +115,9 @@ pub fn exit_code_message(action: HelperAction, code: i32) -> String {
             "MpCmdRun.exe was not found in the expected Defender installation location.".to_string()
         }
         helper_exit::CANCEL_TIMEOUT => "The cancel operation timed out waiting for Defender.".to_string(),
+        helper_exit::SIGNATURE_TIMEOUT => {
+            "The signature update timed out waiting for Windows Defender.".to_string()
+        }
         helper_exit::INVALID_ARGS => "The elevated helper received invalid arguments.".to_string(),
         helper_exit::SPAWN_FAILED => "The elevated helper could not start MpCmdRun.exe.".to_string(),
         other => format!("The elevated helper exited with code {other}."),
@@ -116,6 +138,7 @@ pub fn mpcmd_run_args(action: HelperAction) -> &'static [&'static str] {
         HelperAction::StartQuick => &["-Scan", "-ScanType", "1", "-ReturnHR"],
         HelperAction::StartFull => &["-Scan", "-ScanType", "2", "-ReturnHR"],
         HelperAction::Cancel => &["-Scan", "-Cancel", "-ReturnHR"],
+        HelperAction::UpdateSignatures => &[],
     }
 }
 
@@ -184,8 +207,22 @@ fn map_mpcmd_exit(raw: u32) -> i32 {
     }
 }
 
-/// Runs one fixed MpCmdRun.exe operation inside the elevated helper process.
+/// Runs one fixed elevated operation inside the helper process.
 pub fn run_elevated_helper(action: HelperAction) -> i32 {
+    if action == HelperAction::UpdateSignatures {
+        let never_shutdown = std::sync::atomic::AtomicBool::new(false);
+        return match run_fixed_script(
+            SIGNATURE_UPDATE_SCRIPT,
+            SIGNATURE_UPDATE_TIMEOUT,
+            &never_shutdown,
+        ) {
+            Ok(output) if output.success => helper_exit::OK,
+            Ok(_) => helper_exit::DEFENDER_ERROR,
+            Err(crate::defender::powershell::PsRunError::Timeout) => helper_exit::SIGNATURE_TIMEOUT,
+            Err(crate::defender::powershell::PsRunError::Cancelled) => helper_exit::DEFENDER_ERROR,
+            Err(_) => helper_exit::SPAWN_FAILED,
+        };
+    }
     let Some(mpcmd) = resolve_mpcmdrun_path() else {
         return helper_exit::MPCMD_NOT_FOUND;
     };
@@ -385,6 +422,31 @@ fn launch_blocking(action: HelperAction, callback: LauncherCallback) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn update_signatures_action_is_allowlisted_and_uses_a_fixed_script() {
+        let args = vec!["--elevated-scan".to_string(), "update-signatures".to_string()];
+        assert_eq!(
+            parse_elevated_helper_args(&args),
+            Some(HelperAction::UpdateSignatures)
+        );
+        assert_eq!(HelperAction::UpdateSignatures.as_arg(), "update-signatures");
+        assert!(SIGNATURE_UPDATE_SCRIPT.contains("Update-MpSignature"));
+        for forbidden in [
+            "Set-MpPreference",
+            "Add-MpPreference",
+            "Remove-MpPreference",
+            "Remove-MpThreat",
+            "Start-MpScan",
+            "Invoke-Expression",
+        ] {
+            assert!(!SIGNATURE_UPDATE_SCRIPT.contains(forbidden));
+        }
+        assert!(mpcmd_run_args(HelperAction::UpdateSignatures).is_empty());
+        assert!(exit_code_message(HelperAction::UpdateSignatures, helper_exit::SIGNATURE_TIMEOUT)
+            .contains("timed out"));
+        assert!(exit_code_message(HelperAction::UpdateSignatures, helper_exit::OK).contains("completed"));
+    }
 
     #[test]
     fn elevated_helper_args_are_strictly_allowlisted() {

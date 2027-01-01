@@ -1,0 +1,381 @@
+<Page
+    x:Class="AegisAV.App.Views.ThreatCenterPage"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:local="using:AegisAV.App.ViewModels"
+    Background="Transparent"
+    Loaded="Page_Loaded">
+
+    <ScrollViewer>
+        <StackPanel
+            Margin="28,24,28,32"
+            MaxWidth="1040"
+            HorizontalAlignment="Stretch"
+            Spacing="16">
+
+            <TextBlock Style="{StaticResource TitleTextBlockStyle}" Text="Threat Center" />
+
+            <InfoBar
+                IsClosable="False"
+                IsOpen="{x:Bind ViewModel.HasError, Mode=OneWay}"
+                Message="{x:Bind ViewModel.ErrorMessage, Mode=OneWay}"
+                Severity="Error"
+                Title="Threat status problem" />
+
+            <InfoBar
+                IsClosable="False"
+                IsOpen="{x:Bind ViewModel.HasControlError, Mode=OneWay}"
+                Message="{x:Bind ViewModel.ControlErrorMessage, Mode=OneWay}"
+                Severity="Error"
+                Title="Threat action failed" />
+
+            <!--  Snapshot status  -->
+            <Border Padding="20" Style="{StaticResource CardStyle}">
+                <Grid ColumnSpacing="16">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+
+                    <ProgressRing
+                        Grid.Column="0"
+                        Width="28"
+                        Height="28"
+                        Margin="0,4,0,0"
+                        VerticalAlignment="Top"
+                        IsActive="{x:Bind ViewModel.IsRefreshing, Mode=OneWay}"
+                        Visibility="{x:Bind ViewModel.IsRefreshing, Mode=OneWay}" />
+
+                    <StackPanel Grid.Column="1" Spacing="4">
+                        <TextBlock
+                            Style="{StaticResource SubtitleTextBlockStyle}"
+                            Text="{x:Bind ViewModel.RefreshStatusTitle, Mode=OneWay}"
+                            TextWrapping="Wrap" />
+                        <TextBlock
+                            Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                            Style="{StaticResource BodyTextBlockStyle}"
+                            Text="{x:Bind ViewModel.RefreshStatusDetail, Mode=OneWay}"
+                            TextWrapping="Wrap" />
+                        <TextBlock
+                            Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                            Style="{StaticResource CaptionTextBlockStyle}"
+                            Text="{x:Bind ViewModel.LastUpdatedText, Mode=OneWay}"
+                            TextWrapping="Wrap" />
+                        <TextBlock
+                            Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                            Style="{StaticResource CaptionTextBlockStyle}"
+                            Text="{x:Bind ViewModel.SlowQueryNote, Mode=OneWay}"
+                            TextWrapping="Wrap"
+                            Visibility="{x:Bind ViewModel.HasSlowQueryNote, Mode=OneWay}" />
+                    </StackPanel>
+
+                    <StackPanel
+                        Grid.Column="2"
+                        VerticalAlignment="Top"
+                        Spacing="8">
+                        <Button
+                            Command="{x:Bind ViewModel.RefreshCommand}"
+                            Content="{x:Bind ViewModel.RefreshButtonText, Mode=OneWay}"
+                            IsEnabled="{x:Bind ViewModel.CanRefresh, Mode=OneWay}" />
+                        <Button
+                            Command="{x:Bind ViewModel.ReconnectCommand}"
+                            Content="Reconnect"
+                            Visibility="{x:Bind ViewModel.IsDisconnected, Mode=OneWay}" />
+                    </StackPanel>
+                </Grid>
+            </Border>
+
+            <!--  Summary  -->
+            <Grid ColumnSpacing="12" Visibility="{x:Bind ViewModel.ShowLoadedContent, Mode=OneWay}">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="*" />
+                </Grid.ColumnDefinitions>
+                <Border Grid.Column="0" Style="{StaticResource CardStyle}">
+                    <StackPanel Spacing="4">
+                        <TextBlock
+                            Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                            Style="{StaticResource CaptionTextBlockStyle}"
+                            Text="Total threats" />
+                        <TextBlock Style="{StaticResource SubtitleTextBlockStyle}" Text="{x:Bind ViewModel.ThreatsTotalText, Mode=OneWay}" />
+                    </StackPanel>
+                </Border>
+                <Border Grid.Column="1" Style="{StaticResource CardStyle}">
+                    <StackPanel Spacing="4">
+                        <TextBlock
+                            Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                            Style="{StaticResource CaptionTextBlockStyle}"
+                            Text="Active threats" />
+                        <TextBlock Style="{StaticResource SubtitleTextBlockStyle}" Text="{x:Bind ViewModel.ActiveThreatsText, Mode=OneWay}" />
+                    </StackPanel>
+                </Border>
+                <Border Grid.Column="2" Style="{StaticResource CardStyle}">
+                    <StackPanel Spacing="4">
+                        <TextBlock
+                            Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                            Style="{StaticResource CaptionTextBlockStyle}"
+                            Text="Executed" />
+                        <TextBlock Style="{StaticResource SubtitleTextBlockStyle}" Text="{x:Bind ViewModel.ExecutedThreatsText, Mode=OneWay}" />
+                    </StackPanel>
+                </Border>
+                <Border Grid.Column="3" Style="{StaticResource CardStyle}">
+                    <StackPanel Spacing="4">
+                        <TextBlock
+                            Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                            Style="{StaticResource CaptionTextBlockStyle}"
+                            Text="Detections" />
+                        <TextBlock Style="{StaticResource SubtitleTextBlockStyle}" Text="{x:Bind ViewModel.DetectionsTotalText, Mode=OneWay}" />
+                    </StackPanel>
+                </Border>
+                <Border Grid.Column="4" Style="{StaticResource CardStyle}">
+                    <StackPanel Spacing="4">
+                        <TextBlock
+                            Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                            Style="{StaticResource CaptionTextBlockStyle}"
+                            Text="Failed actions" />
+                        <TextBlock Style="{StaticResource SubtitleTextBlockStyle}" Text="{x:Bind ViewModel.FailedActionsText, Mode=OneWay}" />
+                    </StackPanel>
+                </Border>
+            </Grid>
+
+            <InfoBar
+                IsClosable="False"
+                IsOpen="{x:Bind ViewModel.ActiveThreatWarningVisible, Mode=OneWay}"
+                Message="{x:Bind ViewModel.ActiveThreatWarningText, Mode=OneWay}"
+                Severity="Warning"
+                Title="Active threats reported" />
+
+            <InfoBar
+                IsClosable="False"
+                IsOpen="{x:Bind ViewModel.FailedActionsWarningVisible, Mode=OneWay}"
+                Message="{x:Bind ViewModel.FailedActionsWarningText, Mode=OneWay}"
+                Severity="Warning"
+                Title="Detection actions needing review" />
+
+            <!--  Threats  -->
+            <Border Style="{StaticResource CardStyle}">
+                <StackPanel Spacing="10">
+                    <Grid ColumnSpacing="12">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <StackPanel Grid.Column="0" Spacing="2">
+                            <TextBlock Style="{StaticResource BodyStrongTextBlockStyle}" Text="Threats" />
+                            <TextBlock
+                                Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                Style="{StaticResource CaptionTextBlockStyle}"
+                                Text="{x:Bind ViewModel.ThreatsCountText, Mode=OneWay}" />
+                        </StackPanel>
+                        <CheckBox
+                            x:Name="OnlyActiveCheckBox"
+                            Grid.Column="1"
+                            VerticalAlignment="Center"
+                            Checked="OnlyActive_Changed"
+                            Content="Only active threats"
+                            Unchecked="OnlyActive_Changed" />
+                    </Grid>
+
+                    <TextBlock
+                        Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                        Style="{StaticResource BodyTextBlockStyle}"
+                        Text="Load threat data above to see Windows Defender's threat records."
+                        Visibility="{x:Bind ViewModel.ShowNotLoaded, Mode=OneWay}" />
+                    <TextBlock
+                        Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                        Style="{StaticResource BodyTextBlockStyle}"
+                        Text="No threats recorded in the saved Defender snapshot."
+                        Visibility="{x:Bind ViewModel.ThreatsEmptyVisible, Mode=OneWay}" />
+                    <ProgressRing
+                        Width="20"
+                        Height="20"
+                        HorizontalAlignment="Left"
+                        IsActive="{x:Bind ViewModel.ThreatsLoadingVisible, Mode=OneWay}"
+                        Visibility="{x:Bind ViewModel.ThreatsLoadingVisible, Mode=OneWay}" />
+
+                    <ItemsControl ItemsSource="{x:Bind ViewModel.Threats}">
+                        <ItemsControl.ItemTemplate>
+                            <DataTemplate x:DataType="local:ThreatRow">
+                                <Border
+                                    Padding="0,10,0,10"
+                                    BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+                                    BorderThickness="0,1,0,0">
+                                    <Grid ColumnSpacing="12">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="Auto" />
+                                        </Grid.ColumnDefinitions>
+                                        <StackPanel Grid.Column="0" Spacing="2">
+                                            <StackPanel Orientation="Horizontal" Spacing="8">
+                                                <TextBlock Style="{StaticResource BodyStrongTextBlockStyle}" Text="{x:Bind ThreatName}" />
+                                                <TextBlock Style="{StaticResource BodyTextBlockStyle}" Text="{x:Bind SeverityText}" />
+                                            </StackPanel>
+                                            <TextBlock
+                                                Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                                Style="{StaticResource CaptionTextBlockStyle}"
+                                                Text="{x:Bind BadgesText}" />
+                                            <TextBlock
+                                                Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                                Style="{StaticResource CaptionTextBlockStyle}"
+                                                Text="{x:Bind ThreatIdText}" />
+                                            <TextBlock
+                                                Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                                Style="{StaticResource CaptionTextBlockStyle}"
+                                                Text="{x:Bind DetectionCountText}" />
+                                            <TextBlock
+                                                Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                                Style="{StaticResource CaptionTextBlockStyle}"
+                                                Text="{x:Bind ResourceText}"
+                                                TextWrapping="Wrap" />
+                                        </StackPanel>
+                                        <Button
+                                            Grid.Column="1"
+                                            VerticalAlignment="Top"
+                                            Click="ViewDetections_Click"
+                                            Content="View detections"
+                                            Tag="{x:Bind ThreatId}" />
+                                    </Grid>
+                                </Border>
+                            </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+
+                    <Button
+                        Command="{x:Bind ViewModel.LoadMoreThreatsCommand}"
+                        Content="{x:Bind ViewModel.LoadMoreThreatsText, Mode=OneWay}"
+                        Visibility="{x:Bind ViewModel.HasMoreThreats, Mode=OneWay}" />
+                </StackPanel>
+            </Border>
+
+            <!--  Detections  -->
+            <Border Style="{StaticResource CardStyle}">
+                <StackPanel Spacing="10">
+                    <Grid ColumnSpacing="12">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <StackPanel Grid.Column="0" Spacing="2">
+                            <TextBlock Style="{StaticResource BodyStrongTextBlockStyle}" Text="Detections" />
+                            <TextBlock
+                                Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                Style="{StaticResource CaptionTextBlockStyle}"
+                                Text="{x:Bind ViewModel.DetectionsCountText, Mode=OneWay}" />
+                        </StackPanel>
+                        <Button
+                            Grid.Column="1"
+                            VerticalAlignment="Center"
+                            Command="{x:Bind ViewModel.ClearDetectionsFilterCommand}"
+                            Content="Clear filter"
+                            Visibility="{x:Bind ViewModel.DetectionsFilterVisible, Mode=OneWay}" />
+                    </Grid>
+
+                    <TextBlock
+                        Style="{StaticResource BodyTextBlockStyle}"
+                        Text="{x:Bind ViewModel.DetectionsFilterText, Mode=OneWay}"
+                        Visibility="{x:Bind ViewModel.DetectionsFilterVisible, Mode=OneWay}" />
+                    <TextBlock
+                        Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                        Style="{StaticResource BodyTextBlockStyle}"
+                        Text="Load threat data above to see Windows Defender's detection history."
+                        Visibility="{x:Bind ViewModel.ShowNotLoaded, Mode=OneWay}" />
+                    <TextBlock
+                        Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                        Style="{StaticResource BodyTextBlockStyle}"
+                        Text="No detections recorded in the saved Defender snapshot."
+                        Visibility="{x:Bind ViewModel.DetectionsEmptyVisible, Mode=OneWay}" />
+                    <ProgressRing
+                        Width="20"
+                        Height="20"
+                        HorizontalAlignment="Left"
+                        IsActive="{x:Bind ViewModel.DetectionsLoadingVisible, Mode=OneWay}"
+                        Visibility="{x:Bind ViewModel.DetectionsLoadingVisible, Mode=OneWay}" />
+
+                    <ItemsControl ItemsSource="{x:Bind ViewModel.Detections}">
+                        <ItemsControl.ItemTemplate>
+                            <DataTemplate x:DataType="local:DetectionRow">
+                                <Border
+                                    Padding="0,10,0,10"
+                                    BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+                                    BorderThickness="0,1,0,0">
+                                    <StackPanel Spacing="2">
+                                        <TextBlock
+                                            Style="{StaticResource BodyStrongTextBlockStyle}"
+                                            Text="{x:Bind ThreatText}"
+                                            TextWrapping="Wrap" />
+                                        <TextBlock
+                                            Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                            Style="{StaticResource CaptionTextBlockStyle}"
+                                            Text="{x:Bind DetectionIdText}" />
+                                        <TextBlock
+                                            Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                            Style="{StaticResource CaptionTextBlockStyle}"
+                                            Text="{x:Bind DetectedText}" />
+                                        <TextBlock Style="{StaticResource BodyTextBlockStyle}" Text="{x:Bind ActionText}" />
+                                        <TextBlock
+                                            Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                            Style="{StaticResource CaptionTextBlockStyle}"
+                                            Text="{x:Bind ActionSuccessText}" />
+                                        <TextBlock
+                                            Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                            Style="{StaticResource CaptionTextBlockStyle}"
+                                            Text="{x:Bind ProcessText}"
+                                            Visibility="{x:Bind HasProcess}" />
+                                        <TextBlock
+                                            Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                            Style="{StaticResource CaptionTextBlockStyle}"
+                                            Text="{x:Bind ResourceText}"
+                                            TextWrapping="Wrap" />
+                                        <TextBlock
+                                            Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                            Style="{StaticResource CaptionTextBlockStyle}"
+                                            Text="{x:Bind ExtraText}"
+                                            TextWrapping="Wrap"
+                                            Visibility="{x:Bind HasExtra}" />
+                                    </StackPanel>
+                                </Border>
+                            </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+
+                    <Button
+                        Command="{x:Bind ViewModel.LoadMoreDetectionsCommand}"
+                        Content="{x:Bind ViewModel.LoadMoreDetectionsText, Mode=OneWay}"
+                        Visibility="{x:Bind ViewModel.HasMoreDetections, Mode=OneWay}" />
+                </StackPanel>
+            </Border>
+
+            <!--  Remediation and limits  -->
+            <Border Style="{StaticResource CardStyle}">
+                <StackPanel Spacing="8">
+                    <TextBlock Style="{StaticResource BodyStrongTextBlockStyle}" Text="Remediation &amp; limits" />
+                    <TextBlock
+                        Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                        Style="{StaticResource BodyTextBlockStyle}"
+                        Text="Threat and detection records come from Windows Defender's own provider (MSFT_MpThreat / MSFT_MpThreatDetection) and are cached locally in AegisAV's SQLite history. Raw Defender IDs are shown next to mapped labels so nothing is hidden."
+                        TextWrapping="Wrap" />
+                    <TextBlock
+                        Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                        Style="{StaticResource BodyTextBlockStyle}"
+                        Text="Reading Defender's threat store can take several minutes on systems with a large history. AegisAV runs the query in the background, shows the real refresh state, and never blocks the UI."
+                        TextWrapping="Wrap" />
+                    <TextBlock
+                        Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                        Style="{StaticResource BodyTextBlockStyle}"
+                        Text="AegisAV does not delete, quarantine, allow, or restore anything on this page. Windows Defender performs remediation using its own settings; use Windows Security to act on a threat."
+                        TextWrapping="Wrap" />
+                    <Button Command="{x:Bind ViewModel.OpenWindowsSecurityCommand}">
+                        <StackPanel Orientation="Horizontal" Spacing="8">
+                            <FontIcon FontSize="14" Glyph="&#xE72E;" />
+                            <TextBlock Text="Open Windows Security" />
+                        </StackPanel>
+                    </Button>
+                </StackPanel>
+            </Border>
+        </StackPanel>
+    </ScrollViewer>
+</Page>

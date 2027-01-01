@@ -30,3 +30,24 @@ public sealed record ScanHistoryRequest
     public int? Limit { get; init; }
     public long? BeforeId { get; init; }
 }
+
+public sealed record ThreatListRequest
+{
+    public int? Limit { get; init; }
+    public long? Offset { get; init; }
+    public bool? OnlyActive { get; init; }
+}
+
+public sealed record ThreatDetectionsRequest
+{
+    public int? Limit { get; init; }
+    public long? Offset { get; init; }
+    public long? ThreatId { get; init; }
+}
+
+public sealed record ActionListRequest
+{
+    public int? Limit { get; init; }
+    public long? Offset { get; init; }
+    public string? Type { get; init; }
+}

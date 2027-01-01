@@ -31,6 +31,17 @@ pub fn run_fixed_script(
     timeout: Duration,
     shutdown: &AtomicBool,
 ) -> Result<PsOutput, PsRunError> {
+    run_fixed_script_with_limits(script, timeout, MAX_STDOUT_BYTES, MAX_STDERR_BYTES, shutdown)
+}
+
+/// Same as `run_fixed_script` with configurable output caps (for large read-only snapshots).
+pub fn run_fixed_script_with_limits(
+    script: &str,
+    timeout: Duration,
+    max_stdout_bytes: usize,
+    max_stderr_bytes: usize,
+    shutdown: &AtomicBool,
+) -> Result<PsOutput, PsRunError> {
     let mut command = Command::new("powershell.exe");
     command
         .args(["-NoProfile", "-NonInteractive", "-Command", "-"])
@@ -61,8 +72,8 @@ pub fn run_fixed_script(
         }
     };
 
-    let stdout_thread = thread::spawn(move || read_capped(stdout_pipe, MAX_STDOUT_BYTES));
-    let stderr_thread = thread::spawn(move || read_capped(stderr_pipe, MAX_STDERR_BYTES));
+    let stdout_thread = thread::spawn(move || read_capped(stdout_pipe, max_stdout_bytes));
+    let stderr_thread = thread::spawn(move || read_capped(stderr_pipe, max_stderr_bytes));
 
     let started = Instant::now();
     loop {
@@ -104,6 +115,33 @@ pub fn run_fixed_script(
 fn terminate(child: &mut Child) {
     let _ = child.kill();
     let _ = child.wait();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn output_cap_truncates_stdout_for_custom_limits() {
+        let shutdown = AtomicBool::new(false);
+        let script = "Write-Output ('x' * 200)";
+        let output = run_fixed_script_with_limits(script, Duration::from_secs(30), 32, 1024, &shutdown)
+            .expect("script should run");
+        assert!(output.success);
+        assert!(output.stdout.contains("[output truncated]"));
+        assert!(output.stdout.len() < 100);
+    }
+
+    #[test]
+    fn fixed_script_returns_large_output_when_cap_allows() {
+        let shutdown = AtomicBool::new(false);
+        let script = "Write-Output ('y' * 100)";
+        let output = run_fixed_script_with_limits(script, Duration::from_secs(30), 4096, 1024, &shutdown)
+            .expect("script should run");
+        assert!(output.success);
+        assert!(!output.stdout.contains("[output truncated]"));
+        assert!(output.stdout.contains(&"y".repeat(100)));
+    }
 }
 
 fn read_capped<R: Read>(mut reader: R, max_bytes: usize) -> String {

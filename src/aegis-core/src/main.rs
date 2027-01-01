@@ -1,11 +1,14 @@
+mod actions;
 mod defender;
 mod error;
 mod ipc;
 mod log;
 mod scan;
 mod settings;
+mod smart;
 mod storage;
 mod system;
+mod threats;
 
 use std::sync::atomic::AtomicBool;
 use std::sync::Arc;

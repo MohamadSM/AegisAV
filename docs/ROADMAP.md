@@ -1,23 +1,23 @@
 # AegisAV Roadmap and Status
 
-Status as of Phase 5 (2026-12-31). Only phases marked Done are implemented; Phase 5 automated tests and UI verification are complete, with the live UAC/scan test pending separate approval.
+Status as of Phase 7 (2027-01-01). Autonomous development in progress; only phases marked Done/Implemented are real. Live UAC/scan/cancel/signature-update operations remain pending separate explicit approval.
 
 | Phase | Scope | Status |
 |---|---|---|
 | 0 | Environment and repository inspection | Done |
 | 1 | Foundation: WinUI 3 shell, Rust Core, NDJSON IPC, Mica/themes, settings, basic Dashboard | Done |
-| 2 | GitHub and documentation | **Partially done** — this `docs/` folder and README exist; Git is not initialized, no GitHub repository, CI, or git identity configured yet (pending explicit approval) |
+| 2 | GitHub and documentation | **In progress** — docs/README/CHANGELOG/PROJECT-STATUS exist; local Git repository initialized (main, repo-local identity); GitHub remote, CI, release pipeline being prepared (public visibility awaits approval) |
 | 3 | GitHub profile | Not started |
 | 4 | Defender integration: read-only overview, Protection page, Updates page, Dashboard upgrade | **Done** |
 | 5 | Scan Manager (quick/full/custom/offline scan, real state, cancellation, history) | **Implemented (verification-stage)** — probe (`docs/SCAN-CAPABILITY-PROBE.md`), design (`docs/SCAN-MANAGER-DESIGN.md`), implementation and automated tests complete (101 Rust tests, WinUI 0 warnings/0 errors, live read-only UI verified); live UAC / real scan / real cancel test awaits separate approval. Offline scan and custom-path start are deliberately out of Phase 5; external custom scans are still monitored/historized. |
-| 6 | Threat Center (paginated detections, remediation status) | Planned |
-| 7 | Smart Protection (health assessment, Defender update orchestration + verification, intelligent scan selection, remediation tracking) | Planned |
+| 6 | Threat Center (paginated detections, remediation status) | **Done** — cached read-only snapshot (SQLite v2), background refresh with 900 s timeout, `threats.*` IPC v4, ThreatCenterPage; live-verified against the real Defender store (61 unique threats / 2,479 detections; 221 s–3 m 41 s) |
+| 7 | Smart Protection (health assessment, Defender update orchestration + verification, intelligent scan selection, remediation tracking) | **Implemented (automated tests + read-only UI verified)** — `smart.*` IPC v5, transparent 7-factor health assessment, consented signature update helper `update-signatures` with before/after verification, recommendations, unresolved-threat tracking; live UAC/update run awaits explicit approval |
 | 8 | Emergency Cleanup (incident state machine, high-volume handling, unresolved threat analysis) | Planned |
 | 9 | Application Recovery (affected files, app mapping, integrity check, repair/reinstall with consent, verification) | Planned |
 | 10 | Startup Isolation (snapshot, selective temporary isolation with consent, exact restoration) | Planned |
 | 11 | Notification Manager (event correlation, dedup, current-file verification) | Planned |
 | 12 | Defender Stability Manager (bounded queues, virtualization, resource limits, crash resilience) | Planned |
-| 13 | Action Center (action records, approvals, reversibility, recovery tracking) | Planned |
+| 13 | Action Center (action records, approvals, reversibility, recovery tracking) | **Foundation implemented** — SQLite v3 `actions` table + `actions.list` IPC + ActionCenterPage; scan start/cancel and signature update actions recorded with honest outcomes; reversal flows (startup restore, etc.) arrive with their phases |
 | 14 | Settings, Reports, packaging, performance and security audit, release | Planned |
 
 ## Phase 4 — Delivered (verified)
@@ -59,6 +59,13 @@ Total Rust tests: **101** (84 unit + 17 integration), all passing.
 - No automated C# tests yet; UI verified manually (Windows-MCP).
 - Git repository/CI not initialized (Phase 2/3 pending separate approval).
 
+## Phase 6 / 7 / 13-foundation — delivered (2027-01-01)
+
+- **Phase 6 Threat Center:** `threats` module + fixed CIM script (`MSFT_MpThreat`, `MSFT_MpThreatDetection`), 900 s background refresh, dedupe/flatten parser, SQLite schema v2, `threats.get_overview/refresh/list/list_detections` + `threats.status`, ThreatCenterPage (summary tiles, only-active filter, paginated threats/detections, per-threat drill-down, slow-query honesty, Windows Security guidance). Live read-only verification: 1,232 provider rows → 61 unique threats, 2,479 detections; query 221 s–3 m 41 s. Bugs found live and fixed: nested PowerShell resource arrays; duplicate ThreatID rows.
+- **Phase 13 foundation Action Center:** SQLite schema v3 `actions`, `ActionLog`, `actions.list`, ActionCenterPage; `ScanManager` records start/cancel actions; `SmartService` records signature-update actions.
+- **Phase 7 Smart Protection:** `smart` module + `actions` hooks, fixed elevated `update-signatures` helper (fixed `Update-MpSignature` script, 180 s timeout, exit code 15 timeout), health assessment (7 weighted factors; 25/20/20/10/5/10/10), recommendations, unresolved-threat tracking, before/after signature verification; `smart.get_health/get_update_status/update_signatures` + `smart.update_status`; SmartProtectionPage. Read-only UI verified with real data (90/100 "Needs attention"; 841 detections with `ActionSuccess=false` reported honestly). Live UAC/update run awaits explicit approval.
+- **Tests:** 146 Rust tests (125 unit + 21 integration) passing, zero warnings; WinUI build 0 warnings / 0 errors.
+
 ## Immediate next step
 
-User decision: approve and run the live verification plan (design doc §13.4 — UAC decline, Quick scan via AegisAV, cancel, external scan monitoring, single-flight, close/reopen rediscovery), then proceed to Phase 6 (Threat Center) with a staged probe/design as before. Earlier phases 2/3 (Git, GitHub, CI, profile) remain pending separate approval.
+Continue autonomous development: Phase 8 (Emergency Cleanup), Phase 9 (Application Recovery), Phase 10 (Startup Isolation), Phase 11 (Notification Manager), Phase 12 (Stability Manager), then Phase 14 (Settings/Reports/packaging/release) plus GitHub CI/profile preparation. Live UAC/scan/cancel/signature-update tests still require explicit user approval.

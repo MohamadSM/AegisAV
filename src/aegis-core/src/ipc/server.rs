@@ -6,8 +6,10 @@ use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
+use crate::actions::ActionLog;
 use crate::defender::{DefenderCoordinator, DefenderService};
 use crate::error::{CoreError, ErrorCode};
+use crate::smart::SmartService;
 use crate::ipc::protocol::{self, Request, MAX_INBOUND_LINE_BYTES};
 use crate::log;
 use crate::scan::elevation::ShellElevatedLauncher;
@@ -17,6 +19,7 @@ use crate::scan::types::ScanType;
 use crate::settings::{SettingsStore, ThemePreference, UiSettings};
 use crate::storage::ScanHistoryStore;
 use crate::system::{self, PROTOCOL_VERSION};
+use crate::threats::{CimThreatFetcher, ThreatService, MAX_THREATS_PAGE_LIMIT, MAX_THREATS_PAGE_OFFSET};
 
 type SharedWriter = Arc<Mutex<BufWriter<io::Stdout>>>;
 
@@ -39,10 +42,12 @@ pub fn run_stdio(shutdown: Arc<AtomicBool>) -> i32 {
             None
         }
     };
+    let action_log = ActionLog::new(history.clone(), Arc::new(system::now_unix_ms));
     let scan_manager = ScanManager::new(ScanManagerConfig {
         launcher: Arc::new(ShellElevatedLauncher::new()),
         monitor_driver: Arc::new(SystemMonitorDriver),
-        history,
+        history: history.clone(),
+        action_log: Some(Arc::clone(&action_log)),
         clock: Arc::new(system::now_unix_ms),
         boot_time_unix_ms: Arc::new(system::boot_time_unix_ms),
         on_status: {
@@ -57,6 +62,37 @@ pub fn run_stdio(shutdown: Arc<AtomicBool>) -> i32 {
         },
         shutdown: Arc::clone(&shutdown),
         ready_timeout: Duration::from_millis(DEFAULT_READY_TIMEOUT_MS),
+    });
+    let threat_service = ThreatService::new(
+        history.clone(),
+        Arc::new(CimThreatFetcher),
+        Arc::clone(&shutdown),
+        {
+            let writer = Arc::clone(&writer);
+            Arc::new(move |status| {
+                write_value(&writer, &protocol::event_message("threats.status", &status));
+            })
+        },
+        Arc::new(system::now_unix_ms),
+    );
+    let smart_service = SmartService::new(crate::smart::SmartServiceConfig {
+        store: history.clone(),
+        threats: Arc::clone(&threat_service),
+        launcher: Arc::new(ShellElevatedLauncher::new()),
+        action_log: Arc::clone(&action_log),
+        overview_provider: {
+            let defender = Arc::clone(&defender_service);
+            let shutdown = Arc::clone(&shutdown);
+            Arc::new(move |force| defender.get_overview(force, &shutdown))
+        },
+        shutdown: Arc::clone(&shutdown),
+        clock: Arc::new(system::now_unix_ms),
+        on_update_status: {
+            let writer = Arc::clone(&writer);
+            Arc::new(move |status| {
+                write_value(&writer, &protocol::event_message("smart.update_status", &status));
+            })
+        },
     });
 
     log::info(
@@ -110,6 +146,9 @@ pub fn run_stdio(shutdown: Arc<AtomicBool>) -> i32 {
                             &coordinator,
                             &defender_service,
                             &scan_manager,
+                            &threat_service,
+                            &action_log,
+                            &smart_service,
                             &shutdown,
                             started,
                             &mut workers,
@@ -131,6 +170,7 @@ pub fn run_stdio(shutdown: Arc<AtomicBool>) -> i32 {
 
     shutdown.store(true, Ordering::SeqCst);
     scan_manager.shutdown();
+    threat_service.shutdown();
     for worker in workers {
         let _ = worker.join();
     }
@@ -145,6 +185,9 @@ fn handle_request(
     coordinator: &Arc<DefenderCoordinator>,
     defender_service: &Arc<DefenderService>,
     scan_manager: &Arc<ScanManager>,
+    threat_service: &Arc<ThreatService>,
+    action_log: &Arc<ActionLog>,
+    smart_service: &Arc<SmartService>,
     shutdown: &Arc<AtomicBool>,
     started: Instant,
     workers: &mut Vec<JoinHandle<()>>,
@@ -236,6 +279,68 @@ fn handle_request(
         "scan.get_history" => {
             let result = parse_scan_history_params(&request.params)
                 .and_then(|(limit, before_id)| scan_manager.get_history(limit, before_id));
+            respond(writer, request.id, result);
+            false
+        }
+        "threats.get_overview" => {
+            let result = protocol::ensure_empty_params(&request.params)
+                .map(|_| threat_service.overview());
+            respond(writer, request.id, result);
+            false
+        }
+        "threats.refresh" => {
+            let result = protocol::ensure_empty_params(&request.params)
+                .and_then(|_| threat_service.request_refresh());
+            respond(writer, request.id, result);
+            false
+        }
+        "threats.list" => {
+            let result = parse_threats_list_params(&request.params)
+                .and_then(|(limit, offset, only_active)| {
+                    threat_service.list_threats(limit, offset, only_active)
+                });
+            respond(writer, request.id, result);
+            false
+        }
+        "threats.list_detections" => {
+            let result = parse_threat_detections_params(&request.params)
+                .and_then(|(limit, offset, threat_id)| {
+                    threat_service.list_detections(limit, offset, threat_id)
+                });
+            respond(writer, request.id, result);
+            false
+        }
+        "actions.list" => {
+            let result = parse_actions_list_params(&request.params).and_then(
+                |(limit, offset, action_type)| action_log.list(limit, offset, action_type.as_deref()),
+            );
+            respond(writer, request.id, result);
+            false
+        }
+        "smart.get_health" => {
+            if let Err(err) = protocol::ensure_empty_params(&request.params) {
+                write_value(writer, &protocol::error_response(Some(request.id), &err));
+                return false;
+            }
+            let service = Arc::clone(smart_service);
+            let writer = Arc::clone(writer);
+            let id = request.id;
+            let handle = thread::spawn(move || {
+                let health = service.get_health();
+                write_value(&writer, &protocol::ok_response(id, &health));
+            });
+            workers.push(handle);
+            false
+        }
+        "smart.get_update_status" => {
+            let result = protocol::ensure_empty_params(&request.params)
+                .map(|_| smart_service.get_update_status());
+            respond(writer, request.id, result);
+            false
+        }
+        "smart.update_signatures" => {
+            let result = parse_scan_cancel_params(&request.params)
+                .and_then(|_| smart_service.request_update());
             respond(writer, request.id, result);
             false
         }
@@ -419,6 +524,180 @@ fn parse_scan_history_params(params: &Value) -> Result<(Option<usize>, Option<i6
     }
 }
 
+fn parse_page_limit(value: Option<&Value>) -> Result<Option<usize>, CoreError> {
+    match value {
+        None => Ok(None),
+        Some(Value::Number(number)) => {
+            let Some(parsed) = number.as_u64() else {
+                return Err(CoreError::invalid_params(format!(
+                    "'limit' must be an integer between 1 and {MAX_THREATS_PAGE_LIMIT}."
+                )));
+            };
+            if parsed == 0 || parsed > MAX_THREATS_PAGE_LIMIT as u64 {
+                return Err(CoreError::invalid_params(format!(
+                    "'limit' must be an integer between 1 and {MAX_THREATS_PAGE_LIMIT}."
+                )));
+            }
+            Ok(Some(parsed as usize))
+        }
+        Some(_) => Err(CoreError::invalid_params(format!(
+            "'limit' must be an integer between 1 and {MAX_THREATS_PAGE_LIMIT}."
+        ))),
+    }
+}
+
+fn parse_page_offset(value: Option<&Value>) -> Result<Option<i64>, CoreError> {
+    match value {
+        None => Ok(None),
+        Some(Value::Number(number)) => {
+            let Some(parsed) = number.as_i64() else {
+                return Err(CoreError::invalid_params(format!(
+                    "'offset' must be an integer between 0 and {MAX_THREATS_PAGE_OFFSET}."
+                )));
+            };
+            if parsed < 0 || parsed > MAX_THREATS_PAGE_OFFSET {
+                return Err(CoreError::invalid_params(format!(
+                    "'offset' must be an integer between 0 and {MAX_THREATS_PAGE_OFFSET}."
+                )));
+            }
+            Ok(Some(parsed))
+        }
+        Some(_) => Err(CoreError::invalid_params(format!(
+            "'offset' must be an integer between 0 and {MAX_THREATS_PAGE_OFFSET}."
+        ))),
+    }
+}
+
+fn parse_threats_list_params(params: &Value) -> Result<(Option<usize>, Option<i64>, bool), CoreError> {
+    match params {
+        Value::Null => Ok((None, None, false)),
+        Value::Object(map) => {
+            for key in map.keys() {
+                if key != "limit" && key != "offset" && key != "onlyActive" {
+                    return Err(CoreError::invalid_params(format!("Unknown parameter: {key}")));
+                }
+            }
+            let limit = parse_page_limit(map.get("limit"))?;
+            let offset = parse_page_offset(map.get("offset"))?;
+            let only_active = match map.get("onlyActive") {
+                None => false,
+                Some(Value::Bool(value)) => *value,
+                Some(_) => {
+                    return Err(CoreError::invalid_params("'onlyActive' must be a boolean."));
+                }
+            };
+            Ok((limit, offset, only_active))
+        }
+        _ => Err(CoreError::invalid_params("Parameters must be an object.")),
+    }
+}
+
+fn parse_threat_detections_params(
+    params: &Value,
+) -> Result<(Option<usize>, Option<i64>, Option<i64>), CoreError> {
+    match params {
+        Value::Null => Ok((None, None, None)),
+        Value::Object(map) => {
+            for key in map.keys() {
+                if key != "limit" && key != "offset" && key != "threatId" {
+                    return Err(CoreError::invalid_params(format!("Unknown parameter: {key}")));
+                }
+            }
+            let limit = parse_page_limit(map.get("limit"))?;
+            let offset = parse_page_offset(map.get("offset"))?;
+            let threat_id = match map.get("threatId") {
+                None => None,
+                Some(Value::Number(number)) => {
+                    let Some(id) = number.as_i64() else {
+                        return Err(CoreError::invalid_params(
+                            "'threatId' must be a positive integer.",
+                        ));
+                    };
+                    if id <= 0 {
+                        return Err(CoreError::invalid_params(
+                            "'threatId' must be a positive integer.",
+                        ));
+                    }
+                    Some(id)
+                }
+                Some(_) => {
+                    return Err(CoreError::invalid_params(
+                        "'threatId' must be a positive integer.",
+                    ));
+                }
+            };
+            Ok((limit, offset, threat_id))
+        }
+        _ => Err(CoreError::invalid_params("Parameters must be an object.")),
+    }
+}
+
+fn parse_actions_list_params(
+    params: &Value,
+) -> Result<(Option<usize>, Option<i64>, Option<String>), CoreError> {
+    match params {
+        Value::Null => Ok((None, None, None)),
+        Value::Object(map) => {
+            for key in map.keys() {
+                if key != "limit" && key != "offset" && key != "type" {
+                    return Err(CoreError::invalid_params(format!("Unknown parameter: {key}")));
+                }
+            }
+            let limit = match map.get("limit") {
+                None => None,
+                Some(Value::Number(number)) => {
+                    let Some(value) = number.as_u64() else {
+                        return Err(CoreError::invalid_params(
+                            "'limit' must be an integer between 1 and 100.",
+                        ));
+                    };
+                    if value == 0 || value > 100 {
+                        return Err(CoreError::invalid_params(
+                            "'limit' must be an integer between 1 and 100.",
+                        ));
+                    }
+                    Some(value as usize)
+                }
+                Some(_) => {
+                    return Err(CoreError::invalid_params(
+                        "'limit' must be an integer between 1 and 100.",
+                    ));
+                }
+            };
+            let offset = match map.get("offset") {
+                None => None,
+                Some(Value::Number(number)) => {
+                    let Some(value) = number.as_i64() else {
+                        return Err(CoreError::invalid_params(
+                            "'offset' must be an integer between 0 and 1000000.",
+                        ));
+                    };
+                    if value < 0 || value > 1_000_000 {
+                        return Err(CoreError::invalid_params(
+                            "'offset' must be an integer between 0 and 1000000.",
+                        ));
+                    }
+                    Some(value)
+                }
+                Some(_) => {
+                    return Err(CoreError::invalid_params(
+                        "'offset' must be an integer between 0 and 1000000.",
+                    ));
+                }
+            };
+            let action_type = match map.get("type") {
+                None => None,
+                Some(Value::String(value)) => Some(value.clone()),
+                Some(_) => {
+                    return Err(CoreError::invalid_params("'type' must be a string."));
+                }
+            };
+            Ok((limit, offset, action_type))
+        }
+        _ => Err(CoreError::invalid_params("Parameters must be an object.")),
+    }
+}
+
 fn write_value(writer: &SharedWriter, value: &Value) {
     let Ok(mut line) = serde_json::to_string(value) else {
         return;
@@ -560,6 +839,83 @@ mod tests {
             json!(null),
         ] {
             let err = parse_scan_cancel_params(&bad).unwrap_err();
+            assert_eq!(err.code, ErrorCode::InvalidParams, "input: {bad}");
+        }
+    }
+
+    #[test]
+    fn actions_list_params_are_strictly_validated() {
+        assert_eq!(parse_actions_list_params(&Value::Null).unwrap(), (None, None, None));
+        assert_eq!(
+            parse_actions_list_params(&json!({"limit": 10, "offset": 5, "type": "scan.start"})).unwrap(),
+            (Some(10), Some(5), Some("scan.start".to_string()))
+        );
+        for bad in [
+            json!({"limit": 0}),
+            json!({"limit": 101}),
+            json!({"limit": "5"}),
+            json!({"offset": -1}),
+            json!({"offset": 1_000_001}),
+            json!({"type": 5}),
+            json!({"unknown": true}),
+            json!([1]),
+        ] {
+            let err = parse_actions_list_params(&bad).unwrap_err();
+            assert_eq!(err.code, ErrorCode::InvalidParams, "input: {bad}");
+        }
+    }
+
+    #[test]
+    fn threats_list_params_are_strictly_validated() {
+        assert_eq!(parse_threats_list_params(&Value::Null).unwrap(), (None, None, false));
+        assert_eq!(parse_threats_list_params(&json!({})).unwrap(), (None, None, false));
+        assert_eq!(
+            parse_threats_list_params(&json!({"limit": 200, "offset": 0, "onlyActive": true})).unwrap(),
+            (Some(200), Some(0), true)
+        );
+        assert_eq!(
+            parse_threats_list_params(&json!({"onlyActive": false})).unwrap(),
+            (None, None, false)
+        );
+        for bad in [
+            json!({"limit": 0}),
+            json!({"limit": 201}),
+            json!({"limit": "50"}),
+            json!({"limit": 1.5}),
+            json!({"offset": -1}),
+            json!({"offset": 1_000_001}),
+            json!({"offset": "0"}),
+            json!({"onlyActive": "yes"}),
+            json!({"unknown": true}),
+            json!([1]),
+        ] {
+            let err = parse_threats_list_params(&bad).unwrap_err();
+            assert_eq!(err.code, ErrorCode::InvalidParams, "input: {bad}");
+        }
+    }
+
+    #[test]
+    fn threat_detection_params_are_strictly_validated() {
+        assert_eq!(
+            parse_threat_detections_params(&Value::Null).unwrap(),
+            (None, None, None)
+        );
+        assert_eq!(
+            parse_threat_detections_params(&json!({"limit": 10, "offset": 20, "threatId": 335323})).unwrap(),
+            (Some(10), Some(20), Some(335323))
+        );
+        for bad in [
+            json!({"limit": 0}),
+            json!({"limit": 201}),
+            json!({"offset": -1}),
+            json!({"threatId": 0}),
+            json!({"threatId": -5}),
+            json!({"threatId": "7"}),
+            json!({"threatId": null}),
+            json!({"unknown": 1}),
+            json!(true),
+        ] {
+            let err = parse_threat_detections_params(&bad).unwrap_err();
             assert_eq!(err.code, ErrorCode::InvalidParams, "input: {bad}");
         }
     }

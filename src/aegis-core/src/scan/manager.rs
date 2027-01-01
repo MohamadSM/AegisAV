@@ -3,6 +3,8 @@ use std::sync::{Arc, Mutex, MutexGuard, OnceLock, Weak};
 use std::thread;
 use std::time::{Duration, Instant};
 
+use crate::actions::types::{ActionStatus, ACTION_SCAN_CANCEL, ACTION_SCAN_START};
+use crate::actions::ActionLog;
 use crate::error::{sanitize_message, CoreError};
 use crate::log;
 use crate::scan::elevation::{
@@ -37,6 +39,7 @@ pub struct ScanManagerConfig {
     pub launcher: Arc<dyn ElevatedLauncher>,
     pub monitor_driver: Arc<dyn MonitorDriver>,
     pub history: Option<Arc<ScanHistoryStore>>,
+    pub action_log: Option<Arc<ActionLog>>,
     pub clock: Arc<dyn Fn() -> u64 + Send + Sync>,
     pub boot_time_unix_ms: Arc<dyn Fn() -> i64 + Send + Sync>,
     pub on_status: Arc<dyn Fn(ScanStatus) + Send + Sync>,
@@ -80,6 +83,8 @@ struct Inner {
     start_warned: bool,
     cancel_requested_ms: Option<u64>,
     cancel_timeout_notified: bool,
+    start_action_id: Option<i64>,
+    cancel_action_id: Option<i64>,
     shutting_down: bool,
 }
 
@@ -138,6 +143,8 @@ impl ScanManager {
                 start_warned: false,
                 cancel_requested_ms: None,
                 cancel_timeout_notified: false,
+                start_action_id: None,
+                cancel_action_id: None,
                 shutting_down: false,
             }),
             self_ref: OnceLock::new(),
@@ -238,7 +245,10 @@ impl ScanManager {
                     "The Defender event-log monitor is not healthy.",
                 ));
             }
-            inner.pending_action = Some(pending_for(action));
+            inner.pending_action = Some(
+                pending_for(action)
+                    .ok_or_else(|| CoreError::invalid_params("Unsupported scan action."))?,
+            );
             inner.active = Some(ActiveScan {
                 scan_id: None,
                 scan_type,
@@ -255,6 +265,10 @@ impl ScanManager {
             inner.start_warned = false;
             inner.cancel_requested_ms = None;
             inner.cancel_timeout_notified = false;
+            inner.cancel_action_id = None;
+            inner.start_action_id = self.config.action_log.as_ref().and_then(|log| {
+                log.begin(ACTION_SCAN_START, Some(scan_type.as_str()), false, None)
+            });
             mark_dirty(&mut inner, now);
         }
 
@@ -310,8 +324,14 @@ impl ScanManager {
                     "The scan is still starting and cannot be cancelled yet.",
                 ));
             }
+            let target = active.scan_type.as_str();
             inner.pending_action = Some(PendingAction::Cancel);
             inner.notice = None;
+            inner.cancel_action_id = self
+                .config
+                .action_log
+                .as_ref()
+                .and_then(|log| log.begin(ACTION_SCAN_CANCEL, Some(target), false, None));
             mark_dirty(&mut inner, now);
         }
 
@@ -680,12 +700,20 @@ impl ScanManager {
             inner.cancel_requested_ms = None;
             inner.cancel_timeout_notified = false;
             if code == 0 {
+                let message = "Defender did not report a started scan. No scan appears to be running.";
                 set_notice(
                     inner,
                     "startUnconfirmed",
                     NoticeSeverity::Warning,
-                    "Defender did not report a started scan. No scan appears to be running.",
+                    message,
                     now,
+                );
+                finish_start_action(
+                    inner,
+                    self.config.action_log.as_deref(),
+                    ActionStatus::Failed,
+                    message,
+                    Some("start_unconfirmed"),
                 );
             } else {
                 let message = exit_code_message(action, code);
@@ -696,7 +724,14 @@ impl ScanManager {
                 if let Some(record) = self.persist_record(&draft) {
                     inner.last_scan = Some(record);
                 }
-                set_notice(inner, "startFailed", NoticeSeverity::Error, message, now);
+                set_notice(inner, "startFailed", NoticeSeverity::Error, message.clone(), now);
+                finish_start_action(
+                    inner,
+                    self.config.action_log.as_deref(),
+                    ActionStatus::Failed,
+                    &message,
+                    Some(&format!("helper_exit_{code}")),
+                );
             }
             mark_dirty(inner, now);
         }
@@ -731,11 +766,14 @@ impl ScanManager {
         if inner.shutting_down {
             return;
         }
+        let action_log = self.config.action_log.as_deref();
         match action {
-            HelperAction::Cancel => handle_cancel_launcher_event(&mut inner, event, now),
+            HelperAction::Cancel => handle_cancel_launcher_event(&mut inner, action_log, event, now),
             HelperAction::StartQuick | HelperAction::StartFull => {
-                handle_start_launcher_event(&mut inner, action, event, now)
+                handle_start_launcher_event(&mut inner, action_log, action, event, now)
             }
+            // Signature updates are orchestrated by the smart-protection service, not the scan manager.
+            HelperAction::UpdateSignatures => {}
         }
     }
 
@@ -873,6 +911,17 @@ impl ScanManager {
                     inner.pending_action = None;
                 }
                 self.persist_running(event, scan_id, event_type, ScanSource::Aegisav);
+                let outcome = format!(
+                    "{} scan started (Scan ID {scan_id}).",
+                    scan_type_label(event_type)
+                );
+                finish_start_action(
+                    inner,
+                    self.config.action_log.as_deref(),
+                    ActionStatus::Succeeded,
+                    &outcome,
+                    None,
+                );
                 mark_dirty(inner, now);
             }
             StartAction::ExternalReplace => {
@@ -984,6 +1033,14 @@ impl ScanManager {
             inner.cancel_requested_ms = None;
             inner.cancel_timeout_notified = false;
             inner.notice = None;
+            finish_cancel_action(
+                inner,
+                self.config.action_log.as_deref(),
+                ActionStatus::Failed,
+                "The scan ended before the cancel operation completed.",
+                Some("scan_ended_first"),
+            );
+            inner.start_action_id = None;
             if let Some(record) = self.persist_record(&draft) {
                 inner.last_scan = Some(record);
             }
@@ -1092,13 +1149,44 @@ impl ScanManager {
     }
 }
 
+fn finish_start_action(
+    inner: &mut Inner,
+    log: Option<&ActionLog>,
+    status: ActionStatus,
+    outcome: &str,
+    error_code: Option<&str>,
+) {
+    if let Some(id) = inner.start_action_id.take() {
+        if let Some(log) = log {
+            log.finish(Some(id), status, Some(outcome), error_code);
+        }
+    }
+}
+
+fn finish_cancel_action(
+    inner: &mut Inner,
+    log: Option<&ActionLog>,
+    status: ActionStatus,
+    outcome: &str,
+    error_code: Option<&str>,
+) {
+    if let Some(id) = inner.cancel_action_id.take() {
+        if let Some(log) = log {
+            log.finish(Some(id), status, Some(outcome), error_code);
+        }
+    }
+}
+
 fn handle_start_launcher_event(
     inner: &mut Inner,
+    action_log: Option<&ActionLog>,
     action: HelperAction,
     event: LauncherEvent,
     now: u64,
 ) {
-    let expected = pending_for(action);
+    let Some(expected) = pending_for(action) else {
+        return;
+    };
     match event {
         LauncherEvent::LaunchAccepted => {
             if inner.pending_action == Some(expected) {
@@ -1152,6 +1240,13 @@ fn handle_start_launcher_event(
                     message,
                     now,
                 );
+                finish_start_action(
+                    inner,
+                    action_log,
+                    ActionStatus::Declined,
+                    message,
+                    Some("elevation_cancelled"),
+                );
                 mark_dirty(inner, now);
             }
         }
@@ -1178,7 +1273,14 @@ fn handle_start_launcher_event(
                 } else {
                     format!("Windows elevation failed. {detail}")
                 };
-                set_notice(inner, "elevationFailed", NoticeSeverity::Error, text, now);
+                set_notice(inner, "elevationFailed", NoticeSeverity::Error, text.clone(), now);
+                finish_start_action(
+                    inner,
+                    action_log,
+                    ActionStatus::Failed,
+                    &text,
+                    Some("elevation_failed"),
+                );
                 mark_dirty(inner, now);
             }
         }
@@ -1224,13 +1326,32 @@ fn handle_start_launcher_event(
             if !expects_helper && !scan_observed {
                 inner.helper = None;
             }
+            let external_scan_active = inner
+                .active
+                .as_ref()
+                .map(|a| a.scan_id.is_some() && a.source == ScanSource::External)
+                .unwrap_or(false);
+            if external_scan_active && inner.start_action_id.is_some() {
+                finish_start_action(
+                    inner,
+                    action_log,
+                    ActionStatus::Failed,
+                    "A scan was already running; AegisAV did not start this scan.",
+                    Some("scan_already_running"),
+                );
+            }
             // When the scan was observed, Defender events stay authoritative.
             // When still starting without event 1000, tick() applies the 15 s grace.
         }
     }
 }
 
-fn handle_cancel_launcher_event(inner: &mut Inner, event: LauncherEvent, now: u64) {
+fn handle_cancel_launcher_event(
+    inner: &mut Inner,
+    action_log: Option<&ActionLog>,
+    event: LauncherEvent,
+    now: u64,
+) {
     let pending = inner.pending_action == Some(PendingAction::Cancel);
     match event {
         LauncherEvent::LaunchAccepted => {
@@ -1258,6 +1379,13 @@ fn handle_cancel_launcher_event(inner: &mut Inner, event: LauncherEvent, now: u6
                     message,
                     now,
                 );
+                finish_cancel_action(
+                    inner,
+                    action_log,
+                    ActionStatus::Declined,
+                    message,
+                    Some("elevation_cancelled"),
+                );
                 mark_dirty(inner, now);
             }
         }
@@ -1266,12 +1394,14 @@ fn handle_cancel_launcher_event(inner: &mut Inner, event: LauncherEvent, now: u6
                 inner.pending_action = None;
                 inner.helper = None;
                 let detail = sanitize_message(&message, 240);
-                set_notice(
+                let text = format!("Windows elevation failed. The scan was not cancelled. {detail}");
+                set_notice(inner, "elevationFailed", NoticeSeverity::Error, text.clone(), now);
+                finish_cancel_action(
                     inner,
-                    "elevationFailed",
-                    NoticeSeverity::Error,
-                    format!("Windows elevation failed. The scan was not cancelled. {detail}"),
-                    now,
+                    action_log,
+                    ActionStatus::Failed,
+                    &text,
+                    Some("elevation_failed"),
                 );
                 mark_dirty(inner, now);
             }
@@ -1302,23 +1432,47 @@ fn handle_cancel_launcher_event(inner: &mut Inner, event: LauncherEvent, now: u6
                     "Cancel requested; waiting for Defender to stop the scan.",
                     now,
                 );
+                finish_cancel_action(
+                    inner,
+                    action_log,
+                    ActionStatus::Succeeded,
+                    "Cancel requested; waiting for Defender to stop the scan.",
+                    None,
+                );
             } else {
                 let message = format!(
                     "Cancel failed: {}",
                     exit_code_message(HelperAction::Cancel, code)
                 );
-                set_notice(inner, "cancelFailed", NoticeSeverity::Error, message, now);
+                set_notice(inner, "cancelFailed", NoticeSeverity::Error, message.clone(), now);
+                finish_cancel_action(
+                    inner,
+                    action_log,
+                    ActionStatus::Failed,
+                    &message,
+                    Some(&format!("cancel_helper_exit_{code}")),
+                );
             }
             mark_dirty(inner, now);
         }
     }
 }
 
-fn pending_for(action: HelperAction) -> PendingAction {
+fn pending_for(action: HelperAction) -> Option<PendingAction> {
     match action {
-        HelperAction::StartQuick => PendingAction::StartQuick,
-        HelperAction::StartFull => PendingAction::StartFull,
-        HelperAction::Cancel => PendingAction::Cancel,
+        HelperAction::StartQuick => Some(PendingAction::StartQuick),
+        HelperAction::StartFull => Some(PendingAction::StartFull),
+        HelperAction::Cancel => Some(PendingAction::Cancel),
+        HelperAction::UpdateSignatures => None,
+    }
+}
+
+fn scan_type_label(scan_type: ScanType) -> &'static str {
+    match scan_type {
+        ScanType::Quick => "Quick",
+        ScanType::Full => "Full",
+        ScanType::Custom => "Custom",
+        ScanType::Unknown => "Unknown",
     }
 }
 

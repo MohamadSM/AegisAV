@@ -1,6 +1,6 @@
 # IPC API Contracts
 
-Protocol version: **3** (Phase 5). Version 1 had `defender.get_status`; it was replaced by `defender.get_overview` in version 2. Version 3 adds the scan control and history methods plus the `scan.status` event (no existing method changed).
+Protocol version: **5** (Phase 7). Version 1 had `defender.get_status`; it was replaced by `defender.get_overview` in version 2. Version 3 added the scan control/history methods plus the `scan.status` event. Version 4 added the cached threat snapshot methods (`threats.*`) plus the `threats.status` event. Version 5 adds the Action Log (`actions.list`), Smart Protection assessment/update methods (`smart.*`) and the `smart.update_status` event (no existing method changed).
 
 ## Transport
 
@@ -33,7 +33,7 @@ Error response:
 Event (Core → UI):
 
 ```json
-{ "type": "event", "event": "core.ready", "payload": { "protocolVersion": 3, "coreVersion": "0.1.0" } }
+{ "type": "event", "event": "core.ready", "payload": { "protocolVersion": 5, "coreVersion": "0.7.0" } }
 ```
 
 `id` is a non-negative integer assigned by the UI. Error `id` is `null` when the request id could not be determined.
@@ -67,7 +67,7 @@ Client-side-only codes (never sent by Core): `core_disconnected`, `request_cance
 - Result: `CoreHealth`
 
 ```json
-{ "coreVersion": "0.1.0", "protocolVersion": 3, "pid": 1234, "uptimeMs": 5000 }
+{ "coreVersion": "0.7.0", "protocolVersion": 5, "pid": 1234, "uptimeMs": 5000 }
 ```
 
 ### `system.shutdown`
@@ -234,12 +234,183 @@ Field notes:
 
   - `status`: `running` (never returned by history) | `completed` | `stopped` | `failed` | `startFailed` | `interrupted`.
 
+### `threats.get_overview`
+
+- Params: `{}` or omitted. Pure read of cached snapshot state; never runs the slow Defender query.
+- Result: `ThreatOverview`:
+
+```json
+{
+  "loaded": true,
+  "capturedAtUnixMs": 1798746500000,
+  "refreshState": "idle",
+  "refreshStartedAtUnixMs": null,
+  "lastError": null,
+  "refreshDurationMs": 504800,
+  "summary": {
+    "threatsTotal": 1232,
+    "activeThreats": 0,
+    "executedThreats": 0,
+    "detectionsTotal": 2479,
+    "failedActions": 0
+  },
+  "refreshTimeoutSeconds": 900
+}
+```
+
+- `refreshState`: `idle` | `running` | `failed`. A failed refresh keeps the previous snapshot (`loaded` stays `true`) and reports `lastError`.
+- `summary.failedActions` counts detections whose Defender `ActionSuccess` is false.
+
+### `threats.refresh`
+
+- Params: `{}` or omitted.
+- Result: `ThreatsStatus` (same fields as `ThreatOverview` minus `refreshTimeoutSeconds`) with `refreshState: "running"`.
+- Starts a background read-only snapshot query through the fixed Defender CIM script (`MSFT_MpThreat` + `MSFT_MpThreatDetection`, timeout 900 s) and returns immediately. Completion/failure is pushed via the `threats.status` event and persisted in SQLite.
+- Errors: `busy` (a refresh is already running, retryable), `storage_unavailable`, `shutting_down`, `invalid_params` (any parameter).
+
+### `threats.list`
+
+- Params: `{}` or `{ "limit": 1..200, "offset": 0..1000000, "onlyActive": true|false }` (defaults 50 / 0 / false). Unknown keys and wrong types → `invalid_params`.
+- Result: `ThreatPage` — `{ "items": [ThreatRecord...], "total", "offset", "limit", "hasMore", "loaded" }`.
+- Order: active first, then severity ID descending, then name (case-insensitive).
+- `ThreatRecord`:
+
+```json
+{
+  "threatId": 335323,
+  "threatName": "PUA:Win32/FRProxy",
+  "severity": "low",
+  "severityId": 1,
+  "categoryId": 9,
+  "isActive": false,
+  "didThreatExecute": false,
+  "rollupStatus": 0,
+  "typeId": 1,
+  "resources": ["C:\\path\\file.exe"],
+  "detectionCount": 2
+}
+```
+
+- `severity`: `low` | `moderate` | `high` | `severe` | `unknown` (from Defender `SeverityID` 1–4; other values → `unknown`). `detectionCount` is computed from stored detections.
+
+### `threats.list_detections`
+
+- Params: `{}` or `{ "limit": 1..200, "offset": 0..1000000, "threatId": <positive integer> }`. Unknown keys/wrong types → `invalid_params`.
+- Result: `ThreatDetectionPage` — `{ "items": [ThreatDetectionRecord...], "total", "offset", "limit", "hasMore", "loaded" }`, newest `initialDetectionUnixMs` first (null times last).
+- `ThreatDetectionRecord`:
+
+```json
+{
+  "detectionId": "{A2FB4136-040D-493B-B0E8-1CBFF1067CCD}",
+  "threatId": 335323,
+  "threatName": "PUA:Win32/FRProxy",
+  "initialDetectionUnixMs": 1798700000000,
+  "lastStatusChangeUnixMs": null,
+  "remediationUnixMs": null,
+  "threatStatusId": 3,
+  "cleaningActionId": 2,
+  "actionSuccess": true,
+  "detectionSourceTypeId": 2,
+  "currentExecutionStatusId": 0,
+  "additionalActionsBitmask": 0,
+  "threatStatusErrorCode": 0,
+  "amProductVersion": "4.18.26110.10",
+  "processName": null,
+  "domainUser": null,
+  "resources": ["C:\\path\\file.exe"]
+}
+```
+
+- Defender's raw `ThreatStatusID`, `CleaningActionID`, and `DetectionSourceTypeID` are always returned; the UI maps only well-known small IDs to labels and shows raw IDs otherwise (no guessed meanings).
+
+### `actions.list`
+
+- Params: `{}` or `{ "limit": 1..100, "offset": 0..1000000, "type": "<action type>" }` (defaults 50 / 0 / all). `type` must be a short identifier (letters, digits, `.`, `_`, `-`; max 64). Unknown keys/wrong types → `invalid_params`.
+- Result: `ActionPage` — `{ "items": [ActionRecord...], "total", "offset", "limit", "hasMore" }`, newest first by id.
+- `ActionRecord`:
+
+```json
+{
+  "id": 3,
+  "actionType": "scan.start",
+  "target": "quick",
+  "status": "declined",
+  "requestedAtUnixMs": 1798750000000,
+  "completedAtUnixMs": 1798750005000,
+  "outcome": "Windows elevation was cancelled. No scan was started.",
+  "errorCode": "elevation_cancelled",
+  "reversible": false,
+  "undoInfo": null
+}
+```
+
+- `status`: `pending` | `succeeded` | `failed` | `declined`. Known `actionType` values: `scan.start`, `scan.cancel`, `update.signatures` (future: `startup.disable`, `startup.restore`, `app.repair`).
+- Rows are created when a consented operation is accepted, and completed when its real outcome is known (UAC declined, launch failure, helper exit, verification result). Rows left `pending` after a crash are shown as pending; nothing is silently rewritten.
+
+### `smart.get_health`
+
+- Params: `{}` or omitted. Read-only assessment; may run the Defender status query (5 s cache) and reads the cached threat snapshot. Never elevates.
+- Result: `SmartHealth`:
+
+```json
+{
+  "generatedAtUnixMs": 1798760000000,
+  "score": 90,
+  "band": "attention",
+  "overviewAvailable": true,
+  "overviewError": null,
+  "threatsSnapshotLoaded": true,
+  "factors": [
+    { "id": "realtime_protection", "title": "Real-time protection", "status": "pass", "weight": 25, "earned": 25, "detail": "..." }
+  ],
+  "recommendations": [
+    { "id": "failed_actions", "title": "Review detections whose action did not succeed", "detail": "...", "kind": "open_windows_security" }
+  ],
+  "unresolvedThreats": [],
+  "unresolvedThreatsTotal": 0
+}
+```
+
+- `band`: `healthy` (score ≥ 85 and no warnings/failures) | `attention` | `at_risk` (score < 60 or a critical failure in real-time protection, signatures, or active threats).
+- Factors (weights sum to 100): `realtime_protection` 25, `active_threats` 20, `signatures` 20, `tamper` 10, `running_mode` 5, `quick_scan` 10, `full_scan` 10. Status: `pass` (full weight), `warn` (half weight), `fail`/`unknown` (0). Each factor carries a human-readable `detail`.
+- Missing data is reported as `unknown` (score 0 for that factor) and adds recommendations (`open_windows_security` when overview is unavailable, `load_threat_data` when no threat snapshot is loaded); it is never presented as healthy.
+- Recommendation `kind`: `open_windows_security` | `update_signatures` | `start_quick_scan` | `start_full_scan` | `load_threat_data` | `none`.
+- `unresolvedThreats`: up to 10 threats that are active in Defender or have detections with `ActionSuccess == false`; `unresolvedThreatsTotal` is the full count.
+
+### `smart.get_update_status`
+
+- Params: `{}` or omitted.
+- Result: `SignatureUpdateStatus`:
+
+```json
+{
+  "phase": "idle",
+  "startedAtUnixMs": 1798760000000,
+  "finishedAtUnixMs": 1798760040000,
+  "before": { "version": "1.469.56.0", "lastUpdatedIso": "2026-12-31T11:46:01Z", "ageDays": 0, "outOfDate": false },
+  "after": { "version": "1.469.56.0", "lastUpdatedIso": "2026-12-31T11:46:01Z", "ageDays": 0, "outOfDate": false },
+  "verified": false,
+  "message": "Update command completed, but Defender still reports 1.469.56.0 ... Signatures may already have been current.",
+  "lastError": null
+}
+```
+
+- `phase`: `idle` | `requestingApproval` | `updating` | `verifying`. `verified`: `true` (version or update timestamp changed), `false` (unchanged), `null` (no before state or verification failed). `before`/`after` reflect the most recent operation.
+
+### `smart.update_signatures`
+
+- Params: `{ "consent": true }` — required literal `true`; unknown keys/wrong types → `invalid_params`.
+- Result: `SignatureUpdateStatus` with `phase: "requestingApproval"` (immediate). Progress and outcome arrive via the `smart.update_status` event and SQLite action log.
+- Flow: captures the before signature state (if readable) → real UAC prompt (`--elevated-scan update-signatures` running the fixed `Update-MpSignature` script, 180 s timeout) → after the helper exits 0, re-reads Defender status (force fresh) and compares version/update time → completes.
+- Errors: `invalid_params`, `busy` (update already in progress), `shutting_down`. UAC decline and helper/verification failures are reported in the status and recorded as `update.signatures` actions (`declined`/`failed`/`succeeded`, with `elevation_cancelled`, `elevation_failed`, `helper_exit_N`, or verification text).
+- Core never calls this on its own; the UI confirmation dialog precedes the request.
+
 ## Events
 
 ### `core.ready`
 
 - Sent once immediately after startup, before any request is processed.
-- Payload: `{ "protocolVersion": 3, "coreVersion": "0.1.0" }`.
+- Payload: `{ "protocolVersion": 5, "coreVersion": "0.7.0" }`.
 - UI rejects a mismatched `protocolVersion`.
 
 ### `scan.status`
@@ -247,6 +418,16 @@ Field notes:
 - Payload: a full `ScanStatus` (same shape as `scan.get_status`).
 - Emitted on state/notice changes (debounced ~120 ms so fast event pairs like the scheduled-scan skip do not flash intermediate states); not emitted on a timer. The UI also polls `scan.get_status` every 2 s while a scan is active or an action is pending.
 
+### `threats.status`
+
+- Payload: `ThreatsStatus` (same shape as `ThreatOverview` minus `refreshTimeoutSeconds`).
+- Emitted when a threat snapshot refresh starts (`refreshState: "running"`) and when it finishes (`idle`, snapshot saved) or fails (`failed`, previous snapshot kept). The UI reloads the paginated lists when a running refresh finishes.
+
+### `smart.update_status`
+
+- Payload: `SignatureUpdateStatus` (same shape as `smart.get_update_status`).
+- Emitted on every update phase transition (`requestingApproval` → `updating` → `verifying` → `idle`) and on UAC decline/failure. The UI refreshes the health assessment and the shared Defender overview when a running update finishes.
+
 ## Method allowlist
 
-Only the nine methods above are accepted: `system.health`, `system.shutdown`, `defender.get_overview`, `settings.get`, `settings.set_theme`, `scan.get_status`, `scan.start`, `scan.cancel`, `scan.get_history`. Any other method name returns `method_not_found`. There is no method to change Defender configuration, exclusions, quarantine, startup entries, or to execute arbitrary PowerShell/processes.
+Only the seventeen methods above are accepted: `system.health`, `system.shutdown`, `defender.get_overview`, `settings.get`, `settings.set_theme`, `scan.get_status`, `scan.start`, `scan.cancel`, `scan.get_history`, `threats.get_overview`, `threats.refresh`, `threats.list`, `threats.list_detections`, `actions.list`, `smart.get_health`, `smart.get_update_status`, `smart.update_signatures`. Any other method name returns `method_not_found`. There is no method to change Defender configuration, exclusions, quarantine, startup entries, or to execute arbitrary PowerShell/processes.
