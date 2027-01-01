@@ -95,28 +95,35 @@ impl FakeOverview {
 
 struct FakeLauncher {
     launches: Mutex<Vec<(HelperAction, LauncherCallback)>>,
+    returned: Mutex<Vec<HelperAction>>,
 }
 
 impl FakeLauncher {
     fn new() -> Arc<Self> {
         Arc::new(Self {
             launches: Mutex::new(Vec::new()),
+            returned: Mutex::new(Vec::new()),
         })
     }
 
+    /// Waits for and returns the next launch callback for `action` that has not been handed out yet.
     fn wait_callback(&self, action: HelperAction) -> LauncherCallback {
         let deadline = Instant::now() + Duration::from_secs(3);
         loop {
-            if let Some(callback) = self
-                .launches
-                .lock()
-                .unwrap()
-                .iter()
-                .rev()
-                .find(|(recorded, _)| *recorded == action)
-                .map(|(_, callback)| Arc::clone(callback))
             {
-                return callback;
+                let mut returned = self.returned.lock().unwrap();
+                let already = returned.iter().filter(|a| **a == action).count();
+                let launches = self.launches.lock().unwrap();
+                let matching: Vec<&LauncherCallback> = launches
+                    .iter()
+                    .filter(|(recorded, _)| *recorded == action)
+                    .map(|(_, callback)| callback)
+                    .collect();
+                if matching.len() > already {
+                    let callback = Arc::clone(matching[already]);
+                    returned.push(action);
+                    return callback;
+                }
             }
             assert!(
                 Instant::now() < deadline,
