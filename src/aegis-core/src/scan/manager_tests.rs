@@ -901,12 +901,23 @@ fn monitor_idle_stops_and_restarts_lazily_on_request() {
         1,
         "no auto restart after idle stop"
     );
+    let emitted = h.take_emissions();
+    assert!(
+        emitted.iter().any(|s| !s.monitoring_ok),
+        "idle stop must emit monitoringOk=false so listeners do not keep a stale ready state"
+    );
 
     assert!(
         h.status().monitoring_ok,
         "next request restarts the monitor"
     );
     assert_eq!(h.driver.starts.load(Ordering::SeqCst), 2);
+    h.flush();
+    let emitted = h.take_emissions();
+    assert!(
+        emitted.iter().any(|s| s.monitoring_ok),
+        "a restarted monitor becoming ready must emit monitoringOk=true even though it was ready before the idle stop"
+    );
 }
 
 #[test]

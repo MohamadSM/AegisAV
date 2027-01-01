@@ -636,6 +636,7 @@ impl ScanManager {
                         inner.monitor.ready = false;
                         inner.monitor.restart_at_ms = None;
                         inner.monitor.failures = 0;
+                        mark_dirty(&mut inner, now);
                     }
                 }
             }
