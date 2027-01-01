@@ -50,6 +50,15 @@ cargo test --manifest-path src/aegis-core/Cargo.toml
 - Defender scan history/event-log assertions that depend on a live Windows Defender are relaxed unless `AEGIS_REQUIRE_LIVE_DEFENDER=1` is set.
 - `AEGIS_DATA_DIR` overrides the data directory (`%LOCALAPPDATA%\AegisAV`) for settings, `aegis.db`, and `startup-backup/`; use it to run QA copies without touching real user data.
 
+## Versioning and release process
+
+- AegisAV uses [Semantic Versioning](https://semver.org/): `MAJOR.MINOR.PATCH`, with pre-releases as `MAJOR.MINOR.PATCH-rc.N` (for example `1.0.0-rc.1`).
+- The version lives in exactly two places and must match: `src/aegis-core/Cargo.toml` (`version`) and `src/AegisAV.App/AegisAV.App.csproj` (`<Version>`). `scripts/build-release.ps1` and the Release workflow both fail if they differ.
+- `CHANGELOG.md` follows [Keep a Changelog](https://keepachangelog.com/): changes accumulate under `[Unreleased]`, then move to `## [<version>] - <date>` at release time.
+- **Pre-release (Beta/RC) flow:** commit the changelog/version bump, push `main` and let CI pass. Then push a hyphenated tag such as `v1.0.0-rc.1` (or run the **Release** workflow manually with that tag). The workflow verifies the tag matches the project version, runs Rust tests, builds and checksums the portable zip, extracts the matching CHANGELOG section as release notes, and creates a GitHub Release marked **pre-release**.
+- **Stable flow:** only after live verification and owner approval (see `docs/ROADMAP.md`, "Path to Stable"). Push tag `v1.0.0` (no hyphen) — the same workflow publishes a normal (non-prerelease) GitHub Release with the zip and `.sha256`.
+- Tags are created from `main` after CI is green; never move or delete a published tag — publish a new patch version instead.
+
 ## CI/CD workflows
 
 - `.github/workflows/ci.yml` (push/PR to `main`, manual dispatch): Rust fmt, clippy (`-D warnings`), tests, `cargo audit`, `dotnet list package --vulnerable --include-transitive`, Release WinUI build.
